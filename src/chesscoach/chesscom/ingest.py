@@ -34,23 +34,13 @@ from .client import ChesscomApiError, ChesscomClient
 
 _ARCHIVE_RE = re.compile(r"/games/(\d{4})/(\d{2})(?:/)?$")
 
-# Chess.com side-level results that indicate a completed game.
-_COMPLETED_SIDE_RESULTS = frozenset(
-    {
-        "win",
-        "loss",
-        "draw",
-        "resigned",
-        "checkmated",
-        "timeout",
-        "abandoned",
-        "threecheck",
-        "kingofthehill",
-        "bughousepartnerlose",
-        "timevsthreecheck",
-        "threecheckvskingofthehill",
-    }
-)
+# Side-level API results that indicate an ONGOING game (everything else —
+# win/loss/draw/resigned/checkmated/timeout/abandoned/repetition/insufficient/
+# stalemate/agreed/... — is a completed game). The PGN Result header remains
+# the primary authority (python-chess); this denylist only rejects clearly
+# incomplete records. An allowlist here previously dropped legitimate draws
+# (repetition/insufficient/stalemate terminations) — fixed 2026-12-21.
+_INCOMPLETE_SIDE_RESULTS = frozenset({"playing", "unknown"})
 
 
 def parse_archive_url(url: str) -> tuple[int, int] | None:
@@ -123,10 +113,12 @@ def build_game_record(
     white_name = str(white.get("username", ""))
     black_name = str(black.get("username", ""))
 
-    # Secondary completeness check on API side results (when present).
+    # Secondary completeness check on API side results (when present):
+    # reject only clearly ongoing games; the PGN Result header (checked
+    # above) is the primary authority for completed games.
     for side in (white, black):
         side_result = side.get("result")
-        if side_result is not None and side_result not in _COMPLETED_SIDE_RESULTS:
+        if side_result is not None and str(side_result).lower() in _INCOMPLETE_SIDE_RESULTS:
             return None
 
     end_time = game.get("end_time")
@@ -361,6 +353,9 @@ def sync_games(
             report.total_skipped_duplicates += month_result.skipped_duplicates
             report.total_skipped_filtered += month_result.skipped_filtered
             _mark_synced(conn, "chess.com", year, month, month_result.fetched)
+            # Commit per month: a crash mid-sync must not lose every month
+            # fetched so far, and progress becomes visible to other readers.
+            conn.commit()
 
     if owns_client:
         client.close()
