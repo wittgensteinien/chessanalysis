@@ -1,0 +1,74 @@
+{
+  "$defs": {
+    "PrivacyFinding": {
+      "properties": {
+        "file": {
+          "title": "File",
+          "type": "string"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "kind",
+        "detail"
+      ],
+      "title": "PrivacyFinding",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0",
+      "type": "string"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    },
+    "repo_root": {
+      "title": "Repo Root",
+      "type": "string"
+    },
+    "scope": {
+      "enum": [
+        "tracked",
+        "staged"
+      ],
+      "title": "Scope",
+      "type": "string"
+    },
+    "scanned_files": {
+      "title": "Scanned Files",
+      "type": "integer"
+    },
+    "findings": {
+      "items": {
+        "$ref": "#/$defs/PrivacyFinding"
+      },
+      "title": "Findings",
+      "type": "array"
+    },
+    "ok": {
+      "title": "Ok",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "generated_at",
+    "repo_root",
+    "scope",
+    "scanned_files",
+    "ok"
+  ],
+  "title": "PrivacyReport",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

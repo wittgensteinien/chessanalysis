@@ -1,0 +1,64 @@
+# chesscoach — EXAMPLE configuration (committed, fictional values only).
+#
+# Copy this file to config.local.toml (git-ignored) and fill in your own
+# values there. NEVER commit config.local.toml: it holds personal
+# identifiers, credentials and local paths.
+#
+# All values below are fictional placeholders or generic defaults.
+
+[player]
+# Fictional placeholders — replace them in config.local.toml.
+chesscom_username = "player_example"
+lichess_username = "player_example_lichess"
+rating = 1500
+# ECO codes of preferred opening families, e.g. Scotch Game or Scandinavian.
+preferred_openings = ["C45", "B01"]
+preferred_style = "positional"
+
+[paths]
+# Relative paths only: absolute paths would leak the local machine layout.
+data_dir = "data"
+
+[chesscom_api]
+# Chess.com requires a descriptive User-Agent; adding contact info is
+# recommended by their API policy. Leave empty here; put yours in
+# config.local.toml.
+user_agent_contact = ""
+request_delay_seconds = 1.0
+max_retries = 4
+timeout_seconds = 30.0
+
+[lichess_api]
+# Lichess Opening Explorer requires an OAuth token.
+# Deliberately empty here — the real token belongs in config.local.toml only.
+token = ""
+request_delay_seconds = 1.0
+
+[engine]
+# Stockfish. Homebrew path on Apple Silicon.
+stockfish_path = "/opt/homebrew/bin/stockfish"
+threads = 4
+hash_mb = 256
+# Progressive analysis tiers: screening is cheap, deep is reserved for
+# critical positions and final repertoire validation.
+screening_depth = 13
+screening_multipv = 1
+standard_depth = 19
+standard_multipv = 3
+deep_depth = 22
+deep_multipv = 5
+opening_ply_limit = 20
+
+[maia]
+# Maia-3 weights. Human move prediction, NOT evaluation.
+model_path = ""
+elo = 1500
+
+[repertoire]
+# Repertoire optimization constraints.
+learning_budget_positions = 50
+max_opening_depth_plies = 20
+min_opponent_coverage = 0.8
+max_eval_loss_cp = 50
+target_rating = 1500
+target_time_control = "rapid"

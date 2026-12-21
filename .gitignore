@@ -1,0 +1,89 @@
+# ---------------------------------------------------------------------------
+# chesscoach — privacy-first .gitignore
+#
+# NOTHING personal may ever be committed. When in doubt, leave it out and
+# run `uv run chesscoach privacy-check` before committing.
+# ---------------------------------------------------------------------------
+
+# --- Local configuration (contains usernames, ratings, tokens, paths) -------
+config.local.toml
+*.local.toml
+
+# --- Environment / credentials ----------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*
+*_credentials*
+secrets*
+
+# --- Local data directory (games, databases, caches, exports) ---------------
+data/
+
+# --- SQLite databases --------------------------------------------------------
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# --- Downloaded / generated chess data --------------------------------------
+# Personal game records, repertoires and analysis exports never get committed.
+*.pgn
+*.epd
+*.fen
+
+# --- Analysis caches ---------------------------------------------------------
+.cache/
+cache/
+*.cache
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# --- Model weights (Stockfish NNUE, Maia, ...) ------------------------------
+*.nnue
+*.gguf
+*.onnx
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+weights/
+models/
+models.d/
+
+# --- Logs (may contain usernames or personal information) --------------------
+*.log
+logs/
+
+# --- Generated repertoires / exports -----------------------------------------
+repertoires/
+exports/
+out/
+dist/
+build/
+*.egg-info/
+
+# --- Python environment ------------------------------------------------------
+.venv/
+venv/
+
+# --- Editor / OS noise -------------------------------------------------------
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.idea/
+.vscode/
+*.swp
+*~
+
+# --- Git hooks local overrides ------------------------------------------------
+# (project hook lives in scripts/pre-commit and is committed intentionally)

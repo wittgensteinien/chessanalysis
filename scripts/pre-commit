@@ -1,0 +1,25 @@
+#!/bin/sh
+# chesscoach pre-commit privacy gate.
+#
+# Blocks commits whose staged files contain personal data, credentials,
+# local machine paths or forbidden files (local config, databases, logs,
+# model weights, data/ exports). Findings never print the matched values.
+#
+# Installation (choose ONE, repo-local and reversible):
+#   cp scripts/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+#
+# Note: if core.hooksPath is set (e.g. by a workspace identity config), Git
+# ignores .git/hooks entirely — in that case run the check manually before
+# committing, or ask the user before touching the configured hooks
+# directory:
+#   uv run chesscoach privacy-check --staged
+
+set -u
+
+if ! command -v uv >/dev/null 2>&1; then
+    echo "pre-commit: 'uv' not found on PATH; cannot run the privacy check." >&2
+    echo "Run 'uv run chesscoach privacy-check --staged' manually before committing." >&2
+    exit 1
+fi
+
+uv run chesscoach privacy-check --staged

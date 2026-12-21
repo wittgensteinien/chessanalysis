@@ -1,0 +1,134 @@
+{
+  "$defs": {
+    "MonthSyncResult": {
+      "properties": {
+        "year": {
+          "title": "Year",
+          "type": "integer"
+        },
+        "month": {
+          "title": "Month",
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "failed",
+            "skipped_already_synced"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "fetched": {
+          "default": 0,
+          "title": "Fetched",
+          "type": "integer"
+        },
+        "inserted": {
+          "default": 0,
+          "title": "Inserted",
+          "type": "integer"
+        },
+        "skipped_duplicates": {
+          "default": 0,
+          "title": "Skipped Duplicates",
+          "type": "integer"
+        },
+        "skipped_filtered": {
+          "default": 0,
+          "title": "Skipped Filtered",
+          "type": "integer"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        }
+      },
+      "required": [
+        "year",
+        "month",
+        "status"
+      ],
+      "title": "MonthSyncResult",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0",
+      "type": "string"
+    },
+    "site": {
+      "default": "chess.com",
+      "title": "Site",
+      "type": "string"
+    },
+    "player": {
+      "default": "",
+      "title": "Player",
+      "type": "string"
+    },
+    "started_at": {
+      "title": "Started At",
+      "type": "string"
+    },
+    "finished_at": {
+      "title": "Finished At",
+      "type": "string"
+    },
+    "error": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Error"
+    },
+    "months": {
+      "items": {
+        "$ref": "#/$defs/MonthSyncResult"
+      },
+      "title": "Months",
+      "type": "array"
+    },
+    "total_fetched": {
+      "default": 0,
+      "title": "Total Fetched",
+      "type": "integer"
+    },
+    "total_inserted": {
+      "default": 0,
+      "title": "Total Inserted",
+      "type": "integer"
+    },
+    "total_skipped_duplicates": {
+      "default": 0,
+      "title": "Total Skipped Duplicates",
+      "type": "integer"
+    },
+    "total_skipped_filtered": {
+      "default": 0,
+      "title": "Total Skipped Filtered",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "started_at",
+    "finished_at"
+  ],
+  "title": "SyncReport",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

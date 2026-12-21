@@ -1,0 +1,50 @@
+[project]
+name = "chesscoach"
+version = "0.1.0"
+description = "Local-first, privacy-preserving chess coaching toolkit. : game ingestion, persistence and descriptive statistics."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [
+    { name = "wittgensteinien" },
+]
+dependencies = [
+    "chess>=2.0",      # python-chess (canonical PyPI name since 2.0): chess logic, PGN, UCI
+    "typer>=0.12",     # CLI framework
+    "pydantic>=2.9",   # configuration and structured data validation
+    "httpx>=0.27",     # HTTP client for public APIs
+]
+
+[project.scripts]
+chesscoach = "chesscoach.cli:app"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.6",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatchling.build.targets.wheel]
+packages = ["src/chesscoach"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: hits external network services; skipped unless CHESSCOACH_RUN_INTEGRATION=1",
+]
+addopts = "-m 'not integration' -v"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# Typer declares options as function-call defaults — the framework idiom.
+"src/chesscoach/cli.py" = ["B008"]

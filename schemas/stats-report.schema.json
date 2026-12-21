@@ -1,0 +1,279 @@
+{
+  "$defs": {
+    "EcoStat": {
+      "properties": {
+        "eco": {
+          "title": "Eco",
+          "type": "string"
+        },
+        "opening": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Opening"
+        },
+        "games": {
+          "title": "Games",
+          "type": "integer"
+        },
+        "wins": {
+          "title": "Wins",
+          "type": "integer"
+        },
+        "losses": {
+          "title": "Losses",
+          "type": "integer"
+        },
+        "draws": {
+          "title": "Draws",
+          "type": "integer"
+        },
+        "win_rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Win Rate"
+        }
+      },
+      "required": [
+        "eco",
+        "games",
+        "wins",
+        "losses",
+        "draws",
+        "win_rate"
+      ],
+      "title": "EcoStat",
+      "type": "object"
+    },
+    "OutcomeCounts": {
+      "properties": {
+        "games": {
+          "default": 0,
+          "title": "Games",
+          "type": "integer"
+        },
+        "wins": {
+          "default": 0,
+          "title": "Wins",
+          "type": "integer"
+        },
+        "losses": {
+          "default": 0,
+          "title": "Losses",
+          "type": "integer"
+        },
+        "draws": {
+          "default": 0,
+          "title": "Draws",
+          "type": "integer"
+        },
+        "win_rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Win Rate"
+        },
+        "draw_rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Draw Rate"
+        },
+        "loss_rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Loss Rate"
+        }
+      },
+      "title": "OutcomeCounts",
+      "type": "object"
+    },
+    "RatingBracketStat": {
+      "properties": {
+        "bracket": {
+          "title": "Bracket",
+          "type": "string"
+        },
+        "games": {
+          "title": "Games",
+          "type": "integer"
+        },
+        "wins": {
+          "title": "Wins",
+          "type": "integer"
+        },
+        "losses": {
+          "title": "Losses",
+          "type": "integer"
+        },
+        "draws": {
+          "title": "Draws",
+          "type": "integer"
+        },
+        "win_rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Win Rate"
+        }
+      },
+      "required": [
+        "bracket",
+        "games",
+        "wins",
+        "losses",
+        "draws",
+        "win_rate"
+      ],
+      "title": "RatingBracketStat",
+      "type": "object"
+    },
+    "RatingPoint": {
+      "properties": {
+        "month": {
+          "title": "Month",
+          "type": "string"
+        },
+        "avg_rating": {
+          "title": "Avg Rating",
+          "type": "number"
+        },
+        "games": {
+          "title": "Games",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "month",
+        "avg_rating",
+        "games"
+      ],
+      "title": "RatingPoint",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0",
+      "type": "string"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    },
+    "filters": {
+      "additionalProperties": true,
+      "title": "Filters",
+      "type": "object"
+    },
+    "total_games": {
+      "title": "Total Games",
+      "type": "integer"
+    },
+    "analyzed_games": {
+      "title": "Analyzed Games",
+      "type": "integer"
+    },
+    "unattributed_games": {
+      "title": "Unattributed Games",
+      "type": "integer"
+    },
+    "overall": {
+      "$ref": "#/$defs/OutcomeCounts"
+    },
+    "by_color": {
+      "additionalProperties": {
+        "$ref": "#/$defs/OutcomeCounts"
+      },
+      "title": "By Color",
+      "type": "object"
+    },
+    "by_time_class": {
+      "additionalProperties": {
+        "$ref": "#/$defs/OutcomeCounts"
+      },
+      "title": "By Time Class",
+      "type": "object"
+    },
+    "openings_by_frequency": {
+      "items": {
+        "$ref": "#/$defs/EcoStat"
+      },
+      "title": "Openings By Frequency",
+      "type": "array"
+    },
+    "openings_by_performance": {
+      "items": {
+        "$ref": "#/$defs/EcoStat"
+      },
+      "title": "Openings By Performance",
+      "type": "array"
+    },
+    "by_opponent_rating": {
+      "items": {
+        "$ref": "#/$defs/RatingBracketStat"
+      },
+      "title": "By Opponent Rating",
+      "type": "array"
+    },
+    "rating_evolution": {
+      "items": {
+        "$ref": "#/$defs/RatingPoint"
+      },
+      "title": "Rating Evolution",
+      "type": "array"
+    }
+  },
+  "required": [
+    "generated_at",
+    "total_games",
+    "analyzed_games",
+    "unattributed_games",
+    "overall",
+    "by_color",
+    "by_time_class",
+    "openings_by_frequency",
+    "openings_by_performance",
+    "by_opponent_rating",
+    "rating_evolution"
+  ],
+  "title": "StatsReport",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}
