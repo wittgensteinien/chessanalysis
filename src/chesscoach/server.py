@@ -102,8 +102,8 @@ const board = new Chessboard(document.getElementById('board'), {
   }
 });
 
-const ADVANCE_CORRECT_MS = 2600; // laisse jouer la réponse adverse puis enchaîne
-const ADVANCE_WRONG_MS = 3000;   // démo (~2 s) puis enchaîne ; la note reste lisible
+const ADVANCE_CORRECT_MS = 1400; // réponse adverse (~0,3 s) puis enchaîne vite
+const ADVANCE_WRONG_MS = 2200;   // démo (~1,1 s) puis enchaîne ; la note reste lisible
 
 let current = null;
 let answering = false;
@@ -200,7 +200,7 @@ async function answer(uci) {
     fb.textContent = `✓ Correct : ${data.played_san}
 ${data.continuation_san ? 'Adversaire (coup le plus probable) : ' + data.continuation_san : ''}
 Prochaine révision dans ${data.card.interval_days} jour(s) · ease ${data.card.ease}`;
-    if (data.next_fen) { setTimeout(() => board.setPosition(data.next_fen, true), 400); }
+    if (data.next_fen) { setTimeout(() => board.setPosition(data.next_fen, true), 300); }
   } else {
     fb.className = 'ko';
     fb.textContent = `✗ Faux. Le coup du répertoire était ${data.expected_san}
@@ -208,8 +208,8 @@ Révision dans 10 min · ease ${data.card.ease}
 Démonstration sur le plateau, puis on continue la ligne.`;
     // Démonstration : le coup du répertoire est joué sur le plateau, puis la
     // réponse adverse la plus probable, avant d'enchaîner la ligne.
-    if (data.expected_fen) { setTimeout(() => board.setPosition(data.expected_fen, true), 600); }
-    if (data.next_fen) { setTimeout(() => board.setPosition(data.next_fen, true), 1700); }
+    if (data.expected_fen) { setTimeout(() => board.setPosition(data.expected_fen, true), 400); }
+    if (data.next_fen) { setTimeout(() => board.setPosition(data.next_fen, true), 1100); }
   }
   // La note reste affichée jusqu'à la réponse suivante (temps de lecture libre).
   const noteText = data.note || card.note;
