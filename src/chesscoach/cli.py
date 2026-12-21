@@ -37,7 +37,7 @@ from .stats import compute_stats
 
 app = typer.Typer(
     name="chesscoach",
-    help="Local-first, privacy-preserving chess coaching toolkit.",
+    help="Personalized opening repertoires from your own games, adapted to your level.",
     no_args_is_help=True,
     add_completion=False,
 )

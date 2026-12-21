@@ -1,7 +1,7 @@
 [project]
 name = "chesscoach"
 version = "0.1.0"
-description = "Local-first, privacy-preserving chess coaching toolkit. : game ingestion, persistence and descriptive statistics."
+description = "Personalized opening repertoires from your own online games, adapted to your level."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
