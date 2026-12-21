@@ -1066,3 +1066,38 @@ def repertoire_show(
                 config,
                 redact,
             )
+
+
+# ---------------------------------------------------------------------------
+# serve — local web UI for spaced-repetition training
+# ---------------------------------------------------------------------------
+
+
+@app.command()
+def serve(
+    ctx: typer.Context,
+    name: str = typer.Option("default", "--name", help="Repertoire name to train."),
+    host: str = typer.Option("127.0.0.1", "--host", help="Bind address (keep loopback: no auth)."),
+    port: int = typer.Option(8765, "--port", help="Port to listen on."),
+    open_browser: bool = typer.Option(
+        False, "--open", help="Open the training page in the default browser."
+    ),
+    no_redact: bool = typer.Option(False, "--no-redact", help="Do not mask sensitive values."),
+) -> None:
+    """Local web UI for spaced-repetition training (loopback only, no LLM)."""
+    from .server import serve_repertoire
+
+    config, _ = _load(ctx)
+    redact = not no_redact
+    try:
+        serve_repertoire(
+            config,
+            db_path_for(_data_dir(config)),
+            name=name,
+            host=host,
+            port=port,
+            open_browser=open_browser,
+        )
+    except ValueError as exc:
+        _echo(f"error: {exc}", config, redact)
+        raise typer.Exit(code=2) from None

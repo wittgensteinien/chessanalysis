@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -126,6 +126,21 @@ CREATE TABLE IF NOT EXISTS repertoires (
 );
 
 CREATE INDEX IF NOT EXISTS idx_repertoires_name ON repertoires (name, created_at);
+
+-- Local web UI: spaced-repetition card state.
+-- One row per (repertoire, position). SM-2-lite schedule, see srs.py.
+CREATE TABLE IF NOT EXISTS srs_cards (
+    repertoire_name TEXT NOT NULL,
+    position_key TEXT NOT NULL,
+    ease REAL NOT NULL DEFAULT 2.5,
+    interval_days REAL NOT NULL DEFAULT 0,
+    due TEXT NOT NULL,               -- ISO 8601 UTC
+    reps INTEGER NOT NULL DEFAULT 0,
+    lapses INTEGER NOT NULL DEFAULT 0,
+    last_result TEXT,                -- 'correct' | 'wrong'
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (repertoire_name, position_key)
+);
 """
 
 

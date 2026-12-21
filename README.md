@@ -65,6 +65,10 @@ uv run chesscoach repertoire generate --root-fen "<FEN>" --budget 30 --depth 16
 uv run chesscoach repertoire validate --name scotch --json
 uv run chesscoach repertoire export --name scotch --out data/repertoires/scotch.pgn
 uv run chesscoach repertoire show --name scotch --json
+
+# Local web UI — spaced-repetition training
+uv run chesscoach serve --name scotch --open    # http://127.0.0.1:8765
+uv run chesscoach serve --name scotch --port 9000
 ```
 
 ### Maia-3 setup (optional)
@@ -146,7 +150,11 @@ or configuration error.
 - **Repertoire optimization** (`chesscoach.repertoire`):
   best-first expansion of a position graph from a root FEN under a
   configurable **learning budget** (maximum unique positions, 4-field FEN
-  transposition-deduplicated). White nodes: candidates = Stockfish MultiPV
+  transposition-deduplicated). **Main-line priority**: main-line nodes get a
+  frontier boost so the main line extends to `max_opening_depth_plies`
+  BEFORE the budget is spent on breadth — the continuation after the key
+  move is always covered (reach probabilities stored on nodes stay true;
+  only expansion order is affected). White nodes: candidates = Stockfish MultiPV
   lines within `max_eval_loss_cp` of the best line ∪ historically played
   moves (explicitly analysed when outside MultiPV), scored with a
   transparent configurable formula (evaluation + smoothed personal win
@@ -167,6 +175,52 @@ or configuration error.
   it as a sanity check. Objective evaluation, human prediction, empirical
   outcomes and personal performance remain separate fields throughout; no
   Elo-improvement claims are made.
+
+## Local web UI — spaced repetition
+
+`chesscoach serve` starts a **loopback-only** web server (default
+`127.0.0.1:8765`, no auth — do not expose it) to test the spaced-repetition
+loop on a generated repertoire:
+
+- Cards = the repertoire's White-to-move positions with a recommended main
+  move; you **play the move on the board** (drag & drop or click-click).
+  Illegal moves snap back without penalty; a legal but wrong move records a
+  lapse. Candidate buttons remain available as an optional hint
+  ("Afficher les choix").
+- **Automatic advancement** (no "next" button): after a correct answer the
+  line continues automatically to the next card of the line
+  (`next_card` in the answer response). After a **wrong** answer, the
+  repertoire move is **demonstrated on the board** (then the most likely
+  opponent reply) and the line still continues from that expected move —
+  the SRS picker only chooses the next card at the end of a line
+  (due first, then new). The "Pourquoi" note stays visible until the next
+  answer, so reading time is unlimited.
+- **SM-2-lite schedule** (transparent, in `srs.py`): correct → 1 day, 3 days,
+  then interval × ease (ease +0.1, max 3.0); wrong → relearn in 10 minutes
+  (ease −0.2, min 1.3). State lives in the git-ignored SQLite DB
+  (`srs_cards` table); "Réinitialiser" clears it.
+- After a correct answer, the most likely opponent reply is auto-played on
+  the board, and a **"Pourquoi" note** explains the move. Notes live in a
+  LOCAL, git-ignored file `data/repertoires/<name>.notes.json`
+  (position_key → text), written by the user or the external reasoning
+  agent from the structured analysis — never fabricated by the application.
+  Edits are picked up without restart (mtime check).
+- **Move preferences**: `data/repertoires/<name>.prefs.json`
+  (position_key → UCI or SAN) forces the main move at a White node during
+  `repertoire generate` — e.g. to learn a public course line (easy Scotch)
+  even when history/scoring would pick another move. The override is always
+  recorded in the report notes and the move's `source` field ("preference"),
+  and flagged if it exceeds `max_eval_loss_cp` — never silent.
+- JSON endpoints (`/api/state`, `/api/answer`, `/api/cards`, `/api/stats`,
+  `/api/reset`) expose the whole loop for inspection; `/api/state` also
+  serves the legal moves (python-chess authoritative) that feed the board
+  validator.
+- The board is **cm-chessboard 8.15.8** (MIT) with the Wikimedia/Cburnett
+  SVG pieces (CC BY-SA 3.0), **vendored** under
+  `src/chesscoach/web/vendor/` and served locally — the page makes **no
+  external requests** (no CDN). See `web/vendor/THIRD_PARTY_NOTICES.md`.
+  The NC-licensed Staunty sprite set is deliberately not vendored.
+- No LLM, no analytics, no request logs.
 
 ## Data and privacy model
 
@@ -226,6 +280,9 @@ src/chesscoach/
 │   ├── generate.py   # best-first budget-constrained tree optimizer
 │   ├── validate.py   # legality/budget/coverage/eval checks (no engine calls)
 │   └── export.py     # PGN export via python-chess (+ re-parse sanity check)
+├── srs.py            # SM-2-lite spaced-repetition scheduling (local UI)
+├── server.py         # loopback-only web UI + JSON API (stdlib http.server)
+├── web/vendor/       # vendored cm-chessboard (MIT) + Cburnett pieces (CC BY-SA 3.0)
 └── chesscom/
     ├── client.py     # Published Data API client (throttle, retries)
     └── ingest.py     # archives -> SQLite (dedup, incremental, filters)

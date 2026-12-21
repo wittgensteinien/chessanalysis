@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import heapq
 import itertools
+import json
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -51,6 +52,45 @@ from ..schemas import (
 )
 from .history import HistoryMap, MoveStats, build_history_map
 from .scoring import ScoringWeights, complexity_proxy, score_to_cp, score_white_move
+
+# Frontier boost for main-line nodes: any main-line node pops before any
+# side-line node (max reach probability is 1.0), so the main line extends to
+# max_depth BEFORE the budget is spent on breadth. Reach probabilities stored
+# on nodes stay true; only the expansion ORDER is affected. This guarantees
+# the gambit continuation after the key move is actually covered.
+MAINLINE_BOOST = 2.0
+
+
+def _resolve_preference(board: chess.Board, raw: str) -> str | None:
+    """Resolve a preference value (UCI or SAN) to a UCI move on this board."""
+    raw = raw.strip()
+    try:
+        return chess.Move.from_uci(raw).uci()
+    except ValueError:
+        pass
+    try:
+        return board.parse_san(raw).uci()
+    except ValueError:
+        return None
+
+
+def load_preferences(db_path: Path, name: str) -> dict[str, str]:
+    """Load local move preferences: ``data/repertoires/<name>.prefs.json``.
+
+    Maps position_key -> move (UCI or SAN). A preference forces the main move
+    at that White node (e.g. a course line the user wants to learn,
+    even when history/scoring would pick another move). The override is
+    always recorded in the report notes and the move's ``source`` field —
+    never silent. Missing file -> no preferences.
+    """
+    path = db_path.parent / "repertoires" / f"{name}.prefs.json"
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, str)}
 
 
 @dataclass
@@ -94,6 +134,7 @@ class _Generator:
         max_depth: int,
         notes: list[str],
         log: Callable[[str], None],
+        prefs: dict[str, str] | None = None,
     ) -> None:
         self.config = config
         self.rep: RepertoireConfig = config.repertoire
@@ -104,6 +145,7 @@ class _Generator:
         self.max_depth = max_depth
         self.notes = notes
         self.log = log
+        self.prefs = prefs or {}
         self.weights = ScoringWeights(
             eval=self.rep.weight_eval,
             history=self.rep.weight_history,
@@ -115,26 +157,47 @@ class _Generator:
         self.nodes: dict[str, RepertoireNode] = {}
         self.boards: dict[str, chess.Board] = {}
         self.frontier: list[tuple[float, int, str]] = []
+        self.mainline: set[str] = set()
         self._seq = itertools.count(1)
         self.maia_available = True
 
     # -- graph management ------------------------------------------------------
 
-    def add_node(self, board: chess.Board, ply: int, priority: float) -> str | None:
+    def _effective_priority(self, priority: float, key: str) -> float:
+        """Frontier priority: true reach probability + main-line boost."""
+        return priority + (MAINLINE_BOOST if key in self.mainline else 0.0)
+
+    def add_node(
+        self, board: chess.Board, ply: int, priority: float, on_mainline: bool = False
+    ) -> str | None:
         """Add a position; returns its key, or None when the budget is exhausted.
 
         Transpositions merge into the existing node (highest priority wins).
+        ``on_mainline`` marks the node as part of the main line (main move at
+        White nodes, most likely reply at Black nodes) for expansion order.
         """
         key = position_key(board)
         existing = self.nodes.get(key)
         if existing is not None:
+            if on_mainline and key not in self.mainline:
+                self.mainline.add(key)
+                if not existing.expanded:
+                    heapq.heappush(
+                        self.frontier,
+                        (-self._effective_priority(existing.priority, key), next(self._seq), key),
+                    )
             if priority > existing.priority:
                 existing.priority = round(priority, 4)
                 if not existing.expanded:
-                    heapq.heappush(self.frontier, (-priority, next(self._seq), key))
+                    heapq.heappush(
+                        self.frontier,
+                        (-self._effective_priority(priority, key), next(self._seq), key),
+                    )
             return key
         if len(self.nodes) >= self.budget:
             return None
+        if on_mainline:
+            self.mainline.add(key)
         self.nodes[key] = RepertoireNode(
             position_key=key,
             fen=board.fen(),
@@ -144,14 +207,16 @@ class _Generator:
         )
         # Keep the move stack: Maia-3 conditions on history.
         self.boards[key] = board.copy(stack=True)
-        heapq.heappush(self.frontier, (-priority, next(self._seq), key))
+        heapq.heappush(
+            self.frontier, (-self._effective_priority(priority, key), next(self._seq), key)
+        )
         return key
 
     def run(self, root_board: chess.Board) -> str:
-        root_key = self.add_node(root_board, 0, 1.0)
+        root_key = self.add_node(root_board, 0, 1.0, on_mainline=True)
         assert root_key is not None  # budget >= 1 guaranteed by caller
         while self.frontier and len(self.nodes) < self.budget:
-            neg_priority, _, key = heapq.heappop(self.frontier)
+            _, _, key = heapq.heappop(self.frontier)
             node = self.nodes[key]
             if node.expanded:
                 continue
@@ -159,14 +224,16 @@ class _Generator:
             if node.ply >= self.max_depth:
                 node.expanded = True  # leaf at the depth limit
                 continue
+            # Children inherit the TRUE reach probability (node.priority),
+            # never the boosted frontier value.
             if board.turn == chess.WHITE:
-                self.expand_white(node, board, -neg_priority)
+                self.expand_white(node, board, node.priority)
             else:
-                self.expand_black(node, board, -neg_priority)
+                self.expand_black(node, board, node.priority)
             node.expanded = True
             self.log(
                 f"  [{len(self.nodes)}/{self.budget}] ply={node.ply} "
-                f"{node.side_to_move} priority={-neg_priority:.3f} expanded"
+                f"{node.side_to_move} priority={node.priority:.3f} expanded"
             )
         return root_key
 
@@ -258,13 +325,77 @@ class _Generator:
 
         ordered = sorted(candidates.values(), key=rank_key)
         main = ordered[0]
+
+        # Explicit move preference (e.g. a course line to learn):
+        # forces the main move at this node. The override is recorded in the
+        # report notes and in the move's source field — never silent.
+        pref_raw = self.prefs.get(node.position_key)
+        pref_uci: str | None = None
+        if pref_raw:
+            pref_uci = _resolve_preference(board, pref_raw)
+            if pref_uci is None:
+                self.notes.append(
+                    f"ply {node.ply}: preference {pref_raw!r} could not be resolved — ignored"
+                )
+            elif pref_uci not in candidates:
+                move = chess.Move.from_uci(pref_uci)
+                if move in board.legal_moves:
+                    child = board.copy(stack=True)
+                    child.push(move)
+                    child_analysis = self.sf.analyse(
+                        child, depth=self.depth, multipv=1, tier=rep.expansion_tier
+                    )
+                    child_best = child_analysis.lines[0] if child_analysis.lines else None
+                    cand = _Candidate(
+                        uci=pref_uci,
+                        san=board.san(move),
+                        eval_cp=child_best.score.cp if child_best else None,
+                        eval_mate=child_best.score.mate if child_best else None,
+                        source="preference",
+                    )
+                    pref_child_key = position_key(child)
+                    cand.score = score_white_move(
+                        eval_cp=cand.eval_cp,
+                        eval_mate=cand.eval_mate,
+                        hist_count=0,
+                        hist_win_rate=None,
+                        complexity=complexity_proxy(self.hmap.reply_count(pref_child_key)),
+                        weights=self.weights,
+                    )
+                    candidates[pref_uci] = cand
+                    ordered = sorted(candidates.values(), key=rank_key)
+            if pref_uci is not None and pref_uci in candidates:
+                main = candidates[pref_uci]
+                main.source = "preference"
+                best = ordered[0]
+                self.notes.append(
+                    f"ply {node.ply}: preference override — {main.san} forced "
+                    f"(scored best was {best.san})"
+                )
+                main_cp = score_to_cp(main.score_model())
+                if best_cp is not None and main_cp is not None:
+                    loss = best_cp - main_cp
+                    if loss > rep.max_eval_loss_cp:
+                        self.notes.append(
+                            f"ply {node.ply}: WARNING preference {main.san} loses "
+                            f"{loss:.0f}cp vs best (max {rep.max_eval_loss_cp}cp) — "
+                            "applied anyway (explicit choice)"
+                        )
+            elif pref_uci is not None:
+                self.notes.append(
+                    f"ply {node.ply}: preference {pref_raw!r} is not legal here — ignored"
+                )
+
         node.main_move = main.to_move(probability=1.0)
-        node.alternatives = [cand.to_move(probability=None) for cand in ordered[1:4]]
+        node.alternatives = [
+            cand.to_move(probability=None) for cand in ordered if cand.uci != main.uci
+        ][:3]
 
         # Only the main move is expanded; alternatives are information only.
+        # The main-move child is on the main line (expansion order boost).
         child = board.copy(stack=True)
         child.push(chess.Move.from_uci(main.uci))
-        child_key = self.add_node(child, node.ply + 1, priority)
+        child_key = self.add_node(child, node.ply + 1, priority, on_mainline=True)
         if child_key is None:
             node.budget_limited = True
             self.notes.append(
@@ -356,7 +487,7 @@ class _Generator:
         # Expand covered replies as children (budget permitting); replies that
         # cannot be expanded are recorded as uncovered.
         covered: list[str] = []
-        for uci in selected:
+        for index, uci in enumerate(selected):
             try:
                 move = chess.Move.from_uci(uci)
             except ValueError:
@@ -366,7 +497,11 @@ class _Generator:
                 continue
             child = board.copy(stack=True)
             child.push(move)
-            child_key = self.add_node(child, node.ply + 1, priority * probs[uci])
+            # The most likely reply continues the main line; the other
+            # covered replies are side lines.
+            child_key = self.add_node(
+                child, node.ply + 1, priority * probs[uci], on_mainline=(index == 0)
+            )
             if child_key is None:
                 node.budget_limited = True
                 self.notes.append(f"budget reached before reply {sans[uci]} at ply {node.ply}")
@@ -505,6 +640,7 @@ def generate_repertoire(
                 max_depth=max_depth,
                 notes=notes,
                 log=log,
+                prefs=load_preferences(db_path, name),
             )
             root_key = generator.run(root_board)
             nodes = generator.nodes

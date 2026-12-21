@@ -53,6 +53,16 @@ _FORBIDDEN_TRACKED_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("model weights", re.compile(r"\.(nnue|gguf|onnx|safetensors|pt|pth|ckpt)$")),
 )
 
+# Vendored third-party license/notice files must keep the upstream copyright
+# and contact lines VERBATIM (that is what the upstream licenses require).
+# The email addresses in them are the upstream authors' public contacts, not
+# the local user's. Only the email check is skipped for these files — the
+# sensitive-value, machine-identifier, absolute-path and private-key checks
+# still apply to them like to any other tracked file.
+_THIRD_PARTY_NOTICE_RE = re.compile(
+    r"(^|/)vendor/.*/(LICENSE|LICENCE|COPYING|NOTICE|THIRD_PARTY_NOTICES)(\..*)?$"
+)
+
 
 class PrivacyError(RuntimeError):
     """Raised when the audit cannot run (e.g. not a Git repository)."""
@@ -169,7 +179,10 @@ def scan_repo(
                     detail="contains an absolute home-directory path",
                 )
             )
+        is_third_party_notice = bool(_THIRD_PARTY_NOTICE_RE.search(relative))
         for match in _EMAIL_RE.finditer(text):
+            if is_third_party_notice:
+                continue  # upstream licensor contact, preserved verbatim (see above)
             if not _email_allowed(match.group(0)):
                 findings.append(
                     PrivacyFinding(

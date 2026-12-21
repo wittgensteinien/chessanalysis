@@ -226,6 +226,12 @@ def test_repertoire_pipeline_synthetic(tmp_path: Path) -> None:
     workspace.mkdir()
     _build_synthetic_db(workspace / "data" / "chesscoach.db")
     _write_config(workspace, stockfish, maia_uci)
+    # Local move preference (public course line): force Nf3 at the root.
+    # The override must be visible in the report — never silent.
+    prefs_dir = workspace / "data" / "repertoires"
+    prefs_dir.mkdir(parents=True)
+    root_key = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -"
+    (prefs_dir / "synthetic.prefs.json").write_text(json.dumps({root_key: "Nf3"}), encoding="utf-8")
 
     # -- generate ---------------------------------------------------------------
     generated = run_cli(["repertoire", "generate", "--name", "synthetic", "--json"], workspace)
@@ -254,6 +260,14 @@ def test_repertoire_pipeline_synthetic(tmp_path: Path) -> None:
                 hist_counts.append(move.get("hist_count", 0))
     assert any(count > 0 for count in hist_counts), (
         "no historical data matched any node — check the root FEN"
+    )
+
+    # -- preference override ---------------------------------------------------
+    root_node = next(n for n in report["nodes"] if n["ply"] == 0)
+    assert root_node["main_move"]["uci"] == "g1f3", "preference must force Nf3"
+    assert root_node["main_move"]["source"] == "preference"
+    assert any("preference override" in note for note in report["notes"]), (
+        "the override must be recorded in the report notes — never silent"
     )
 
     # -- validate ---------------------------------------------------------------
