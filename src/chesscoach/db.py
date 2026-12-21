@@ -153,6 +153,18 @@ def connect(db_path: Path) -> sqlite3.Connection:
 
 
 def init_db(conn: sqlite3.Connection) -> None:
+    """Initialize the schema once; skip writes when already up to date.
+
+    Reads first: a read-mostly consumer (the web server) can then open the
+    DB while a long writer (repertoire generation) holds the WAL write lock,
+    instead of failing with "database is locked" on a redundant upsert.
+    """
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    except sqlite3.OperationalError:
+        row = None  # meta table does not exist yet
+    if row is not None and row["value"] == str(SCHEMA_VERSION):
+        return
     conn.executescript(SCHEMA)
     conn.execute(
         "INSERT INTO meta (key, value) VALUES ('schema_version', ?) "

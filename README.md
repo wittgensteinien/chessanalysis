@@ -62,6 +62,10 @@ uv run chesscoach opponent --fen "<FEN>" --elo 1500 --json           # maia + ow
 # (Black), two public courses by Blitzstream.
 uv run chesscoach repertoire generate --name scotch --budget 50 --json
 uv run chesscoach repertoire generate --root-fen "<FEN>" --budget 30 --depth 16
+# Black repertoire: owner = side to move at the root (here Black after 1.e4)
+uv run chesscoach repertoire generate --name scandinavian-black \
+  --root-fen "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1" \
+  --history-eco "B01" --history-time-class blitz --history-scan-games 800
 uv run chesscoach repertoire validate --name scotch --json
 uv run chesscoach repertoire export --name scotch --out data/repertoires/scotch.pgn
 uv run chesscoach repertoire show --name scotch --json
@@ -154,17 +158,24 @@ or configuration error.
   frontier boost so the main line extends to `max_opening_depth_plies`
   BEFORE the budget is spent on breadth — the continuation after the key
   move is always covered (reach probabilities stored on nodes stay true;
-  only expansion order is affected). White nodes: candidates = Stockfish MultiPV
-  lines within `max_eval_loss_cp` of the best line ∪ historically played
-  moves (explicitly analysed when outside MultiPV), scored with a
-  transparent configurable formula (evaluation + smoothed personal win
-  rate + familiarity − complexity, weights in `[repertoire]`); the best
-  becomes the main move, the rest are recorded as alternatives — so a
-  nearly equivalent but familiar/simpler move can beat the engine's top
-  choice. Black nodes: replies = Maia-3 rank-decay + personal history
-  blend (same heuristic as `chesscoach opponent`), covered up to
+  only expansion order is affected). The **repertoire owner is the side to
+  move at the root FEN** (`player_color` in the report): White roots build
+  White repertoires, Black roots build Black repertoires — evaluations are
+  stored White POV (schema contract) and flipped to the owner's perspective
+  for scoring, loss computations and validation. Player nodes: candidates =
+  Stockfish MultiPV lines within `max_eval_loss_cp` of the best line ∪
+  historically played moves (explicitly analysed when outside MultiPV),
+  scored with a transparent configurable formula (evaluation + smoothed
+  personal win rate + familiarity − complexity, weights in `[repertoire]`);
+  the best becomes the main move, the rest are recorded as alternatives —
+  so a nearly equivalent but familiar/simpler move can beat the engine's
+  top choice. Opponent nodes: replies = Maia-3 rank-decay + personal
+  history blend (same heuristic as `chesscoach opponent`), covered up to
   `min_opponent_coverage` within `max_replies_per_node`; uncovered replies
-  are recorded with their probabilities. Expansion uses the cheaper
+  are recorded with their probabilities. The history scan can be restricted
+  per generation (`--history-eco` comma-separated prefixes,
+  `--history-time-class`, `--history-scan-games`) and is always filtered to
+  games the owner played as the repertoire color. Expansion uses the cheaper
   `expansion_tier`; the main line is re-checked at `validation_tier`
   (deep) when `validate_mainline_deep` is on. `repertoire validate`
   replays every stored move with python-chess (legality authoritative) and
@@ -206,11 +217,14 @@ loop on a generated repertoire:
   agent from the structured analysis — never fabricated by the application.
   Edits are picked up without restart (mtime check).
 - **Move preferences**: `data/repertoires/<name>.prefs.json`
-  (position_key → UCI or SAN) forces the main move at a White node during
+  (position_key → UCI or SAN) forces the main move at a player node during
   `repertoire generate` — e.g. to learn a public course line (easy Scotch)
   even when history/scoring would pick another move. The override is always
   recorded in the report notes and the move's `source` field ("preference"),
   and flagged if it exceeds `max_eval_loss_cp` — never silent.
+- **Black repertoires** are trained the same way: the board orients to the
+  owner's color, move input accepts the owner's moves only, and the card
+  label reads "Aux Noirs" (owner color injected from `report.player_color`).
 - JSON endpoints (`/api/state`, `/api/answer`, `/api/cards`, `/api/stats`,
   `/api/reset`) expose the whole loop for inspection; `/api/state` also
   serves the legal moves (python-chess authoritative) that feed the board

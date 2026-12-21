@@ -51,6 +51,8 @@ def validate_repertoire(config: AppConfig, db_path: Path, name: str) -> Repertoi
     issues: list[ValidationIssue] = []
     nodes = {n.position_key: n for n in report.nodes}
     moves_checked = 0
+    player = chess.WHITE if report.player_color == "white" else chess.BLACK
+    player_white = player == chess.WHITE
 
     root = chess.Board(report.root_fen)
     root_key = position_key(root)
@@ -114,7 +116,7 @@ def validate_repertoire(config: AppConfig, db_path: Path, name: str) -> Repertoi
             )
             continue
 
-        if board.turn == chess.WHITE and node.main_move is not None:
+        if board.turn == player and node.main_move is not None:
             main = node.main_move
             child = check_move(key, board, main.uci, main.san, "main move")
             if child is not None:
@@ -130,13 +132,15 @@ def validate_repertoire(config: AppConfig, db_path: Path, name: str) -> Repertoi
                 elif child_key in nodes:
                     queue.append((child_key, child))
             # Eval tolerance vs stored alternatives (no new engine calls).
+            # Stored evaluations are White POV; the player minimizes them
+            # when Black, so "best" and the loss sign flip accordingly.
             evaluated = [main, *node.alternatives]
             values = [(m, score_to_cp(Score(cp=m.eval_cp, mate=m.eval_mate))) for m in evaluated]
             valid = [(m, v) for m, v in values if v is not None]
             main_value = score_to_cp(Score(cp=main.eval_cp, mate=main.eval_mate))
             if valid and main_value is not None:
-                best_value = max(v for _, v in valid)
-                loss = best_value - main_value
+                best_value = (max if player_white else min)(v for _, v in valid)
+                loss = (best_value - main_value) if player_white else (main_value - best_value)
                 if loss > rep.max_eval_loss_cp:
                     eval_ok = False
                     issues.append(
@@ -149,7 +153,7 @@ def validate_repertoire(config: AppConfig, db_path: Path, name: str) -> Repertoi
                             position_key=key,
                         )
                     )
-        elif board.turn == chess.BLACK:
+        elif board.turn != player:
             reply_keys: set[str] = set()
             for reply in node.replies:
                 child = check_move(key, board, reply.uci, reply.san, "reply")

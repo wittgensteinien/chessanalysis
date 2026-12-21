@@ -69,6 +69,7 @@ def build_history_map(
     *,
     time_class: str | None = None,
     eco: str | None = None,
+    player_color: str | None = None,
     min_opponent_rating: int = 0,
     max_opponent_rating: int = 9999,
     scan_games: int = 500,
@@ -78,18 +79,25 @@ def build_history_map(
 
     Only the first ``ply_limit`` plies of each game are replayed (opening
     focus). Filters: ``time_class`` (bullet/blitz/rapid/daily, kept separate),
-    ``eco`` prefix, and an opponent-rating band applied at game level (the
-    opponent is derived from ``player_color``). Most recent games first.
+    ``eco`` (comma-separated prefixes, e.g. ``"A4,E"``), ``player_color``
+    (restrict to games the player played as that color — the repertoire
+    owner's perspective), and an opponent-rating band applied at game level
+    (the opponent is derived from ``player_color``). Most recent games first.
     """
     hmap = HistoryMap()
     where: list[str] = ["player_color IS NOT NULL"]
     params: list[object] = []
+    if player_color:
+        where.append("player_color = ?")
+        params.append(player_color)
     if time_class:
         where.append("time_class = ?")
         params.append(time_class)
     if eco:
-        where.append("eco LIKE ?")
-        params.append(eco + "%")
+        prefixes = [p.strip() for p in eco.split(",") if p.strip()]
+        if prefixes:
+            where.append("(" + " OR ".join("eco LIKE ?" for _ in prefixes) + ")")
+            params.extend(p + "%" for p in prefixes)
     rating_filter_active = (min_opponent_rating, max_opponent_rating) != (0, 9999)
     params.append(scan_games)
     rows = conn.execute(

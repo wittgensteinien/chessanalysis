@@ -1,7 +1,7 @@
 """PGN export — standards-compliant repertoire tree via python-chess.
 
-- Main line: White main moves + most likely covered Black replies.
-- Variations: alternative White candidates (information only), alternative
+- Main line: player main moves + most likely covered opponent replies.
+- Variations: alternative player candidates (information only), alternative
   and uncovered Black replies.
 - Comments contain STRUCTURED ANALYSIS DATA ONLY (evaluation, probability,
   source, historical counts) — no fabricated strategic explanations and no
@@ -46,6 +46,7 @@ def export_pgn(report: RepertoireReport, out_path: Path) -> Path:
     """Write the repertoire as a PGN file; re-parse it to verify validity."""
     nodes = {n.position_key: n for n in report.nodes}
     root = chess.Board(report.root_fen)
+    player = chess.WHITE if report.player_color == "white" else chess.BLACK
     game = chess.pgn.Game.from_board(root)
     game.headers["Event"] = f"chesscoach repertoire: {report.name}"
     game.headers["Site"] = "local"
@@ -63,7 +64,7 @@ def export_pgn(report: RepertoireReport, out_path: Path) -> Path:
         node = nodes.get(key)
         if node is None:
             return
-        if board.turn == chess.WHITE:
+        if board.turn == player:
             main = node.main_move
             if main is None:
                 return
@@ -76,7 +77,7 @@ def export_pgn(report: RepertoireReport, out_path: Path) -> Path:
             child_node = parent.add_variation(move, comment=_move_comment(main, kind="main"))
             child_board = board.copy(stack=True)
             child_board.push(move)
-            # Alternative White candidates as variations (information only).
+            # Alternative player candidates as variations (information only).
             for alt in node.alternatives[:3]:
                 try:
                     alt_move = chess.Move.from_uci(alt.uci)

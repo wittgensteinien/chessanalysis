@@ -85,9 +85,12 @@ Plateau : cm-chessboard (MIT) + pièces Cburnett (CC BY-SA 3.0), vendorisés en 
 <script type="module">
 import {Chessboard, COLOR, FEN, INPUT_EVENT_TYPE} from '/vendor/cm-chessboard/src/Chessboard.js';
 
+// Couleur du répertoire (injectée par le serveur depuis report.player_color).
+const PLAYER_COLOR = '__PLAYER_COLOR__' === 'black' ? COLOR.black : COLOR.white;
+
 const board = new Chessboard(document.getElementById('board'), {
   position: FEN.empty,
-  orientation: COLOR.white,
+  orientation: PLAYER_COLOR,
   assetsUrl: '/vendor/cm-chessboard/assets/',
   responsive: true,
   style: {
@@ -100,7 +103,7 @@ const board = new Chessboard(document.getElementById('board'), {
 });
 
 const ADVANCE_CORRECT_MS = 2600; // laisse jouer la réponse adverse puis enchaîne
-const ADVANCE_WRONG_MS = 6000;   // laisse lire le feedback et la note
+const ADVANCE_WRONG_MS = 3000;   // démo (~2 s) puis enchaîne ; la note reste lisible
 
 let current = null;
 let answering = false;
@@ -138,7 +141,7 @@ board.enableMoveInput((event) => {
   const expected = current.move_uci;
   void answer(uci);
   return uci === expected;
-}, COLOR.white);
+}, PLAYER_COLOR);
 
 function renderCard(card, counts) {
   current = card;
@@ -147,7 +150,8 @@ function renderCard(card, counts) {
   renderStats(counts);
   const fb = document.getElementById('feedback');
   fb.className = 'muted';
-  fb.textContent = 'Aux Blancs (ply ' + card.ply + '). '
+  fb.textContent = (PLAYER_COLOR === COLOR.black ? 'Aux Noirs' : 'Aux Blancs')
+    + ' (ply ' + card.ply + '). '
     + 'Joue le coup du répertoire sur le plateau :';
   const box = document.getElementById('candidates');
   box.innerHTML = '';
@@ -374,7 +378,12 @@ def _make_handler(db_path: Path) -> type[BaseHTTPRequestHandler]:
                 return
             if path == "/":
                 name = self._query_name() or ""
-                self._send_html(HTML_PAGE.replace("__NAME__", name))
+                color = "white"
+                entry = cache.get(name) if name else None
+                if entry is not None:
+                    color = entry[0].player_color
+                html = HTML_PAGE.replace("__NAME__", name).replace("__PLAYER_COLOR__", color)
+                self._send_html(html)
                 return
             if path == "/favicon.ico":
                 self.send_response(204)
@@ -398,13 +407,18 @@ def _make_handler(db_path: Path) -> type[BaseHTTPRequestHandler]:
                     card = pick_next_card(conn, rep_name, cards, now)
                     if card is None:
                         self._send_json(
-                            {"done": True, "counts": counts(conn, rep_name, cards, now)}
+                            {
+                                "done": True,
+                                "player_color": report.player_color,
+                                "counts": counts(conn, rep_name, cards, now),
+                            }
                         )
                         return
                     board = chess.Board(card.fen)
                     self._send_json(
                         {
                             "done": False,
+                            "player_color": report.player_color,
                             "card": _card_payload(
                                 card,
                                 note=cache.notes(rep_name).get(card.position_key),
@@ -561,7 +575,8 @@ def serve_repertoire(
     cards = build_cards(report)
     if not cards:
         raise ValueError(
-            f"repertoire {name!r} has no trainable positions (White-to-move nodes with a main move)"
+            f"repertoire {name!r} has no trainable positions "
+            f"({report.player_color}-to-move nodes with a main move)"
         )
     handler = _make_handler(db_path)
     try:

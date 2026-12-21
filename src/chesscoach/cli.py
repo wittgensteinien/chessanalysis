@@ -893,6 +893,19 @@ def repertoire_generate(
         None, "--budget", help="Learning budget: max unique positions."
     ),
     depth: int | None = typer.Option(None, "--depth", help="Max opening depth in plies."),
+    history_eco: str | None = typer.Option(
+        None,
+        "--history-eco",
+        help="ECO prefix filter for own-game history (comma-separated, e.g. 'B2' or 'A4,E').",
+    ),
+    history_time_class: str | None = typer.Option(
+        None,
+        "--history-time-class",
+        help="Time class filter for history (bullet/blitz/rapid/daily, or 'any').",
+    ),
+    history_scan_games: int | None = typer.Option(
+        None, "--history-scan-games", help="Max own games scanned for history."
+    ),
     json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
     no_redact: bool = typer.Option(False, "--no-redact", help="Do not mask sensitive values."),
 ) -> None:
@@ -910,6 +923,9 @@ def repertoire_generate(
             root_fen=root_fen,
             budget=budget,
             max_depth=depth,
+            history_eco=history_eco,
+            history_time_class=history_time_class,
+            history_scan_games=history_scan_games,
             progress=lambda message: typer.echo(message, err=True),
         )
     except (ValueError, EngineUnavailableError) as exc:
@@ -1045,24 +1061,28 @@ def repertoire_show(
         _emit(report, config, True, redact)
         return
     _echo(
-        f"repertoire {report.name!r} — {report.total_positions} positions · root={report.root_fen}",
+        f"repertoire {report.name!r} ({report.player_color}) — "
+        f"{report.total_positions} positions · root={report.root_fen}",
         config,
         redact,
     )
     _echo("main line: " + " ".join(report.main_line_san), config, redact)
+    player_str = report.player_color
+    opp_str = "black" if player_str == "white" else "white"
     for node in report.nodes:
-        if node.side_to_move == "white" and node.main_move is not None:
+        if node.side_to_move == player_str and node.main_move is not None:
             _echo(
-                f"  ply {node.ply:<3} WHITE main={node.main_move.san:<8} "
+                f"  ply {node.ply:<3} {player_str.upper()} main={node.main_move.san:<8} "
                 f"eval={node.main_move.eval_cp}cp alts="
                 f"{','.join(a.san for a in node.alternatives)}",
                 config,
                 redact,
             )
-        elif node.side_to_move == "black" and node.replies:
+        elif node.side_to_move == opp_str and node.replies:
             replies = ", ".join(f"{r.san}(p={r.probability})" for r in node.replies)
             _echo(
-                f"  ply {node.ply:<3} BLACK replies: {replies} coverage={node.coverage}",
+                f"  ply {node.ply:<3} {opp_str.upper()} replies: {replies} "
+                f"coverage={node.coverage}",
                 config,
                 redact,
             )

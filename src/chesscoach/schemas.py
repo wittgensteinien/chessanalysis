@@ -16,7 +16,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-SCHEMA_VERSION = "1.3.0"
+SCHEMA_VERSION = "1.4.0"
 
 Status = Literal["ok", "warn", "fail"]
 
@@ -414,6 +414,7 @@ class RepertoireReport(BaseModel):
     generated_at: str
     name: str
     root_fen: str
+    player_color: str = "white"  # repertoire owner: side to move at the root
     budget_positions: int
     max_depth_plies: int
     nodes: list[RepertoireNode] = Field(default_factory=list)

@@ -7,13 +7,14 @@ Algorithm (deterministic given cached engine results):
 2. Best-first expansion of the position graph from the root FEN. The
    frontier is ordered by reach probability; each unique position key
    (4-field FEN, transposition-deduplicated) costs 1 from the budget.
-3. White nodes: candidates = Stockfish MultiPV lines within
-   ``max_eval_loss_cp`` of the best line UNION historically played moves
-   (explicitly analysed when outside MultiPV). Each candidate is scored with
-   the transparent formula in :mod:`.scoring`; the best becomes the main
-   move, the rest are recorded as alternatives (information only, not
-   expanded).
-4. Black nodes: replies = blend of Maia-3 rank-decay scores and personal
+3. Player nodes (side to move = repertoire owner, derived from the root FEN):
+   candidates = Stockfish MultiPV lines within ``max_eval_loss_cp`` of the
+   best line UNION historically played moves (explicitly analysed when
+   outside MultiPV). Each candidate is scored with the transparent formula
+   in :mod:`.scoring` (evaluations flipped to the player's perspective for
+   a Black repertoire); the best becomes the main move, the rest are
+   recorded as alternatives (information only, not expanded).
+4. Opponent nodes: replies = blend of Maia-3 rank-decay scores and personal
    history frequencies (same heuristic as ``chesscoach opponent``). The
    highest-probability replies are covered until ``min_opponent_coverage``
    or slot/budget limits; the rest are recorded as uncovered.
@@ -51,7 +52,13 @@ from ..schemas import (
     Score,
 )
 from .history import HistoryMap, MoveStats, build_history_map
-from .scoring import ScoringWeights, complexity_proxy, score_to_cp, score_white_move
+from .scoring import (
+    ScoringWeights,
+    complexity_proxy,
+    eval_loss_cp,
+    score_to_cp,
+    score_white_move,
+)
 
 # Frontier boost for main-line nodes: any main-line node pops before any
 # side-line node (max reach probability is 1.0), so the main line extends to
@@ -130,6 +137,7 @@ class _Generator:
         maia: MaiaEngine,
         hmap: HistoryMap,
         *,
+        player: chess.Color,
         budget: int,
         max_depth: int,
         notes: list[str],
@@ -141,6 +149,8 @@ class _Generator:
         self.sf = sf
         self.maia = maia
         self.hmap = hmap
+        self.player = player  # repertoire owner: side to move at the root
+        self.player_white = player == chess.WHITE
         self.budget = budget
         self.max_depth = max_depth
         self.notes = notes
@@ -226,10 +236,10 @@ class _Generator:
                 continue
             # Children inherit the TRUE reach probability (node.priority),
             # never the boosted frontier value.
-            if board.turn == chess.WHITE:
-                self.expand_white(node, board, node.priority)
+            if board.turn == self.player:
+                self.expand_own(node, board, node.priority)
             else:
-                self.expand_black(node, board, node.priority)
+                self.expand_opp(node, board, node.priority)
             node.expanded = True
             self.log(
                 f"  [{len(self.nodes)}/{self.budget}] ply={node.ply} "
@@ -237,9 +247,9 @@ class _Generator:
             )
         return root_key
 
-    # -- White nodes: choose the repertoire move --------------------------------
+    # -- Player nodes: choose the repertoire move -------------------------------
 
-    def expand_white(self, node: RepertoireNode, board: chess.Board, priority: float) -> None:
+    def expand_own(self, node: RepertoireNode, board: chess.Board, priority: float) -> None:
         rep = self.rep
         analysis = self.sf.analyse(
             board, depth=self.depth, multipv=self.multipv, tier=rep.expansion_tier
@@ -247,15 +257,11 @@ class _Generator:
         if not analysis.lines:
             self.notes.append(f"no engine lines at ply {node.ply}; node left as leaf")
             return
-        best_cp = score_to_cp(analysis.lines[0].score)
+        best_score = analysis.lines[0].score
         candidates: dict[str, _Candidate] = {}
         for line in analysis.lines:
-            line_cp = score_to_cp(line.score)
-            if (
-                best_cp is not None
-                and line_cp is not None
-                and best_cp - line_cp > rep.max_eval_loss_cp
-            ):
+            loss = eval_loss_cp(best_score, line.score, mover_white=self.player_white)
+            if loss is not None and loss > rep.max_eval_loss_cp:
                 continue  # objectively too costly vs the best line
             candidates[line.move_uci] = _Candidate(
                 uci=line.move_uci,
@@ -291,15 +297,13 @@ class _Generator:
                 source="history+stockfish",
                 hist=stats,
             )
-            cand_cp = score_to_cp(cand.score_model())
-            if best_cp is not None and cand_cp is not None:
-                loss = best_cp - cand_cp
-                if loss > rep.max_eval_loss_cp:
-                    self.notes.append(
-                        f"ply {node.ply}: historical move {cand.san} excluded "
-                        f"(eval loss {loss:.0f}cp > {rep.max_eval_loss_cp}cp)"
-                    )
-                    continue
+            loss = eval_loss_cp(best_score, cand.score_model(), mover_white=self.player_white)
+            if loss is not None and loss > rep.max_eval_loss_cp:
+                self.notes.append(
+                    f"ply {node.ply}: historical move {cand.san} excluded "
+                    f"(eval loss {loss:.0f}cp > {rep.max_eval_loss_cp}cp)"
+                )
+                continue
             candidates[uci] = cand
 
         if not candidates:
@@ -317,11 +321,14 @@ class _Generator:
                 hist_win_rate=(cand.hist.win_rate if cand.hist and cand.hist.count else None),
                 complexity=complexity,
                 weights=self.weights,
+                mover_white=self.player_white,
             )
 
         def rank_key(cand: _Candidate) -> tuple[float, float, str]:
+            # Tiebreak on mover-POV evaluation (stored scores are White POV).
             eval_cp = score_to_cp(cand.score_model())
-            return (-cand.score, -(eval_cp if eval_cp is not None else -1e18), cand.uci)
+            mover_cp = eval_cp if self.player_white else (-eval_cp if eval_cp is not None else None)
+            return (-cand.score, -(mover_cp if mover_cp is not None else -1e18), cand.uci)
 
         ordered = sorted(candidates.values(), key=rank_key)
         main = ordered[0]
@@ -361,6 +368,7 @@ class _Generator:
                         hist_win_rate=None,
                         complexity=complexity_proxy(self.hmap.reply_count(pref_child_key)),
                         weights=self.weights,
+                        mover_white=self.player_white,
                     )
                     candidates[pref_uci] = cand
                     ordered = sorted(candidates.values(), key=rank_key)
@@ -372,15 +380,13 @@ class _Generator:
                     f"ply {node.ply}: preference override — {main.san} forced "
                     f"(scored best was {best.san})"
                 )
-                main_cp = score_to_cp(main.score_model())
-                if best_cp is not None and main_cp is not None:
-                    loss = best_cp - main_cp
-                    if loss > rep.max_eval_loss_cp:
-                        self.notes.append(
-                            f"ply {node.ply}: WARNING preference {main.san} loses "
-                            f"{loss:.0f}cp vs best (max {rep.max_eval_loss_cp}cp) — "
-                            "applied anyway (explicit choice)"
-                        )
+                loss = eval_loss_cp(best_score, main.score_model(), mover_white=self.player_white)
+                if loss is not None and loss > rep.max_eval_loss_cp:
+                    self.notes.append(
+                        f"ply {node.ply}: WARNING preference {main.san} loses "
+                        f"{loss:.0f}cp vs best (max {rep.max_eval_loss_cp}cp) — "
+                        "applied anyway (explicit choice)"
+                    )
             elif pref_uci is not None:
                 self.notes.append(
                     f"ply {node.ply}: preference {pref_raw!r} is not legal here — ignored"
@@ -405,9 +411,9 @@ class _Generator:
         if child_key not in node.children:
             node.children.append(child_key)
 
-    # -- Black nodes: cover likely opponent replies ------------------------------
+    # -- Opponent nodes: cover likely replies ------------------------------------
 
-    def expand_black(self, node: RepertoireNode, board: chess.Board, priority: float) -> None:
+    def expand_opp(self, node: RepertoireNode, board: chess.Board, priority: float) -> None:
         rep = self.rep
 
         # Maia-3 human move prediction (rank order only, rank-decay heuristic).
@@ -532,14 +538,17 @@ class _Generator:
 
 
 def _main_line(
-    nodes: dict[str, RepertoireNode], root_board: chess.Board, root_key: str
+    nodes: dict[str, RepertoireNode],
+    root_board: chess.Board,
+    root_key: str,
+    player: chess.Color,
 ) -> tuple[list[str], list[tuple[str, chess.Board, RepertoireNode]]]:
-    """Follow main moves (White) and most likely replies (Black) from root.
+    """Follow main moves (player nodes) and most likely replies (opponent nodes).
 
-    Returns (SAN list, [(key, board_before, node)] for White-to-move nodes).
+    Returns (SAN list, [(key, board_before, node)] for player-to-move nodes).
     """
     san_line: list[str] = []
-    white_nodes: list[tuple[str, chess.Board, RepertoireNode]] = []
+    player_nodes: list[tuple[str, chess.Board, RepertoireNode]] = []
     key: str | None = root_key
     board = root_board.copy(stack=True)
     visited: set[str] = set()
@@ -548,10 +557,10 @@ def _main_line(
         node = nodes.get(key)
         if node is None:
             break
-        if board.turn == chess.WHITE:
+        if board.turn == player:
             if node.main_move is None:
                 break
-            white_nodes.append((key, board.copy(stack=True), node))
+            player_nodes.append((key, board.copy(stack=True), node))
             san_line.append(node.main_move.san)
             move = chess.Move.from_uci(node.main_move.uci)
             if move not in board.legal_moves:
@@ -568,7 +577,7 @@ def _main_line(
             board.push(move)
         child_key = position_key(board)
         key = child_key if child_key in nodes else None
-    return san_line, white_nodes
+    return san_line, player_nodes
 
 
 def generate_repertoire(
@@ -579,9 +588,18 @@ def generate_repertoire(
     root_fen: str | None = None,
     budget: int | None = None,
     max_depth: int | None = None,
+    history_eco: str | None = None,
+    history_time_class: str | None = None,
+    history_scan_games: int | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> RepertoireReport:
-    """Generate and store an optimized repertoire tree. Returns the report."""
+    """Generate and store an optimized repertoire tree. Returns the report.
+
+    The repertoire owner is the side to move at the root FEN (White for a
+    White repertoire, Black for a Black repertoire). History filter overrides
+    (``history_*``) default to the ``[repertoire]`` config values; pass
+    ``""``/``"any"`` for ``history_time_class`` to disable the time filter.
+    """
     rep = config.repertoire
     root_fen = root_fen or rep.root_fen
     if not root_fen:
@@ -592,11 +610,19 @@ def generate_repertoire(
         root_board = chess.Board(root_fen)
     except ValueError as exc:
         raise ValueError(f"invalid root FEN: {exc}") from None
+    player = root_board.turn
+    player_str = "white" if player == chess.WHITE else "black"
+    player_white = player == chess.WHITE
     budget = budget if budget is not None else rep.learning_budget_positions
     max_depth = max_depth if max_depth is not None else rep.max_opening_depth_plies
     if budget < 1 or max_depth < 1:
         raise ValueError("budget and max depth must be >= 1")
-    time_class = rep.history_time_class or rep.target_time_control
+    eco = history_eco if history_eco is not None else rep.history_eco
+    if history_time_class is not None:
+        time_class = None if history_time_class in ("", "any") else history_time_class
+    else:
+        time_class = rep.history_time_class or rep.target_time_control
+    scan_games = history_scan_games if history_scan_games is not None else rep.history_scan_games
     notes: list[str] = []
 
     def log(message: str) -> None:
@@ -605,17 +631,18 @@ def generate_repertoire(
 
     with session(db_path) as conn:
         log(
-            f"history scan: time_class={time_class} eco={rep.history_eco or '*'} "
+            f"history scan: player={player_str} time_class={time_class} eco={eco or '*'} "
             f"opponent_rating={rep.history_min_opponent_rating}-"
-            f"{rep.history_max_opponent_rating} games<={rep.history_scan_games}"
+            f"{rep.history_max_opponent_rating} games<={scan_games}"
         )
         hmap = build_history_map(
             conn,
             time_class=time_class,
-            eco=rep.history_eco or None,
+            eco=eco or None,
+            player_color=player_str,
             min_opponent_rating=rep.history_min_opponent_rating,
             max_opponent_rating=rep.history_max_opponent_rating,
-            scan_games=rep.history_scan_games,
+            scan_games=scan_games,
             ply_limit=rep.history_ply_limit,
         )
         notes.extend(hmap.notes)
@@ -636,6 +663,7 @@ def generate_repertoire(
                 sf,
                 maia,
                 hmap,
+                player=player,
                 budget=budget,
                 max_depth=max_depth,
                 notes=notes,
@@ -645,13 +673,13 @@ def generate_repertoire(
             root_key = generator.run(root_board)
             nodes = generator.nodes
 
-            # Main line + deep validation of mainline White decisions.
-            main_line_san, white_nodes = _main_line(nodes, root_board, root_key)
+            # Main line + deep validation of mainline player decisions.
+            main_line_san, player_nodes = _main_line(nodes, root_board, root_key, player)
             deep_entries: list[DeepValidationEntry] = []
-            if rep.validate_mainline_deep and white_nodes:
+            if rep.validate_mainline_deep and player_nodes:
                 deep_depth, deep_multipv = tier_params(config.engine, rep.validation_tier)
-                log(f"deep validation of {len(white_nodes)} mainline White positions")
-                for key, board, node in white_nodes:
+                log(f"deep validation of {len(player_nodes)} mainline {player_str} positions")
+                for key, board, node in player_nodes:
                     assert node.main_move is not None
                     main_uci = node.main_move.uci
                     deep = sf.analyse(
@@ -675,13 +703,8 @@ def generate_repertoire(
                             if child_analysis.lines
                             else Score(cp=None, mate=None)
                         )
-                    best_cp = score_to_cp(deep_best.score)
-                    main_cp = score_to_cp(main_score)
-                    loss = (
-                        round(best_cp - main_cp, 1)
-                        if best_cp is not None and main_cp is not None
-                        else None
-                    )
+                    loss_raw = eval_loss_cp(deep_best.score, main_score, mover_white=player_white)
+                    loss = round(loss_raw, 1) if loss_raw is not None else None
                     ok = loss is not None and loss <= rep.max_eval_loss_cp
                     deep_entries.append(
                         DeepValidationEntry(
@@ -700,10 +723,11 @@ def generate_repertoire(
                         f"loss={loss}cp best={deep_best.move_san}"
                     )
 
+        opponent_str = "black" if player_white else "white"
         coverages = [
             n.coverage
             for n in nodes.values()
-            if n.side_to_move == "black"
+            if n.side_to_move == opponent_str
             and n.expanded
             and n.coverage is not None
             and not n.budget_limited
@@ -712,6 +736,7 @@ def generate_repertoire(
             generated_at=datetime.now(tz=UTC).isoformat(),
             name=name,
             root_fen=root_board.fen(),
+            player_color=player_str,
             budget_positions=budget,
             max_depth_plies=max_depth,
             nodes=sorted(nodes.values(), key=lambda n: (n.ply, n.position_key)),

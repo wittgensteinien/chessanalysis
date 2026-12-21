@@ -1,15 +1,16 @@
 """Transparent, configurable scoring for candidate repertoire moves.
 
-White-node score (higher is better)::
+Player-node score (higher is better, from the player-to-move perspective)::
 
     score = w_eval * eval_score
           + w_history * smoothed_win_rate
           + w_familiarity * log1p(times_played)
           - w_complexity * complexity
 
-- ``eval_score``: Stockfish evaluation mapped to [0, 1] from White's
+- ``eval_score``: Stockfish evaluation mapped to [0, 1] from the mover's
   perspective (centipawns squashed with a tanh; mate scores handled
-  separately and mapped near the extremes).
+  separately and mapped near the extremes). Stored evaluations are White
+  POV and flipped for a Black player.
 - ``smoothed_win_rate``: Laplace-smoothed historical win rate with this move.
 - ``familiarity``: log-scaled count of times the player already played it
   (retention-friendly: prefer what the player knows).
@@ -73,14 +74,39 @@ def score_white_move(
     hist_win_rate: float | None,
     complexity: int,
     weights: ScoringWeights,
+    mover_white: bool = True,
 ) -> float:
-    """Score one candidate White move. Higher is better."""
+    """Score one candidate move for the player to move. Higher is better.
+
+    Evaluations are stored White POV (schema contract). For a Black player
+    (``mover_white=False``) they are flipped to the mover's perspective
+    first: a lower White cp is better for Black. ``hist_win_rate`` is
+    already from the mover's perspective (see history.MoveStats).
+    """
+    if not mover_white:
+        eval_cp = -eval_cp if eval_cp is not None else None
+        eval_mate = -eval_mate if eval_mate is not None else None
     score = weights.eval * eval_to_score(eval_cp, eval_mate)
     if hist_win_rate is not None:
         score += weights.history * hist_win_rate
     score += weights.familiarity * math.log1p(hist_count)
     score -= weights.complexity * complexity
     return score
+
+
+def eval_loss_cp(best: Score | None, cand: Score | None, *, mover_white: bool) -> float | None:
+    """Evaluation loss of ``cand`` vs ``best``, from the mover's perspective.
+
+    Positive means the candidate is worse for the player to move. Both
+    scores are White POV (schema contract); the sign flips for Black.
+    Mate scores dominate via :func:`score_to_cp`.
+    """
+    best_cp = score_to_cp(best)
+    cand_cp = score_to_cp(cand)
+    if best_cp is None or cand_cp is None:
+        return None
+    loss = best_cp - cand_cp
+    return loss if mover_white else -loss
 
 
 def complexity_proxy(reply_count: int) -> int:

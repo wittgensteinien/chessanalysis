@@ -27,14 +27,22 @@ K1 = "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq -"
 K2 = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq -"
 K3 = "rnbqk1nr/pppp1ppp/8/2b1p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq -"
 
+# Black repertoire fixture: root after 1.e4 (Black to move = repertoire owner).
+ROOT_FEN_B = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
+K0B = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -"
+K1B = "rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -"
+K2B = "rnbqkbnr/ppp1pppp/8/3P4/8/8/PPPP1PPP/RNBQKBNR b KQkq -"
+K3B = "rnbqkbnr/ppp1pppp/8/3p4/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq -"
+
 
 def _payload() -> str:
     """Minimal synthetic repertoire: root (White) -> replies -> 2 White nodes."""
     report = {
-        "schema_version": "1.3.0",
+        "schema_version": "1.4.0",
         "generated_at": "2026-01-01T00:00:00+00:00",
         "name": "test-rep",
         "root_fen": ROOT_FEN,
+        "player_color": "white",
         "budget_positions": 4,
         "max_depth_plies": 4,
         "total_positions": 4,
@@ -97,6 +105,76 @@ def _payload() -> str:
     return json.dumps(report)
 
 
+def _payload_black() -> str:
+    """Synthetic BLACK repertoire: root after 1.e4 (Scandinavian), owner = Black."""
+    report = {
+        "schema_version": "1.4.0",
+        "generated_at": "2026-01-01T00:00:00+00:00",
+        "name": "test-rep-black",
+        "root_fen": ROOT_FEN_B,
+        "player_color": "black",
+        "budget_positions": 4,
+        "max_depth_plies": 4,
+        "total_positions": 4,
+        "main_line_san": ["d5", "exd5", "Qxd5"],
+        "nodes": [
+            {
+                "position_key": K0B,
+                "fen": ROOT_FEN_B,
+                "ply": 0,
+                "side_to_move": "black",
+                "priority": 1.0,
+                "expanded": True,
+                "main_move": {
+                    "uci": "d7d5",
+                    "san": "d5",
+                    "probability": 1.0,
+                    "eval_cp": 30,
+                    "source": "stockfish",
+                },
+                "alternatives": [{"uci": "g8f6", "san": "Nf6", "eval_cp": 25}],
+                "children": [K1B],
+            },
+            {
+                "position_key": K1B,
+                "fen": K1B + " 0 2",
+                "ply": 1,
+                "side_to_move": "white",
+                "priority": 1.0,
+                "expanded": True,
+                "replies": [
+                    {"uci": "e4d5", "san": "exd5", "probability": 0.7, "source": "blend"},
+                    {"uci": "g1f3", "san": "Nf3", "probability": 0.2, "source": "blend"},
+                ],
+                "coverage": 0.9,
+                "children": [K2B, K3B],
+            },
+            {
+                "position_key": K2B,
+                "fen": K2B + " 0 2",
+                "ply": 2,
+                "side_to_move": "black",
+                "priority": 0.7,
+                "expanded": True,
+                "main_move": {"uci": "d8d5", "san": "Qxd5", "eval_cp": 28},
+                "children": [],
+            },
+            {
+                "position_key": K3B,
+                "fen": K3B + " 1 2",
+                "ply": 2,
+                "side_to_move": "black",
+                "priority": 0.2,
+                "expanded": True,
+                "main_move": {"uci": "b8c6", "san": "Nc6", "eval_cp": 20},
+                "children": [],
+            },
+        ],
+        "notes": [],
+    }
+    return json.dumps(report)
+
+
 def _free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -150,6 +228,11 @@ def workspace(tmp_path: Path) -> Path:
         " payload, created_at) VALUES (?,?,?,?,?,?)",
         ("test-rep", ROOT_FEN, 4, 4, _payload(), "2026-01-01T00:00:00+00:00"),
     )
+    conn.execute(
+        "INSERT INTO repertoires (name, root_fen, budget_positions, max_depth_plies,"
+        " payload, created_at) VALUES (?,?,?,?,?,?)",
+        ("test-rep-black", ROOT_FEN_B, 4, 4, _payload_black(), "2026-01-01T00:00:00+00:00"),
+    )
     conn.commit()
     conn.close()
     # Local coaching notes (git-ignored in real usage): position_key -> text.
@@ -157,6 +240,10 @@ def workspace(tmp_path: Path) -> Path:
     notes_dir.mkdir()
     (notes_dir / "test-rep.notes.json").write_text(
         json.dumps({K0: "Note de test : pourquoi Cf3."}),
+        encoding="utf-8",
+    )
+    (notes_dir / "test-rep-black.notes.json").write_text(
+        json.dumps({K0B: "Note de test noir : pourquoi d5."}),
         encoding="utf-8",
     )
     return tmp_path
@@ -236,6 +323,8 @@ def test_server_srs_flow(workspace: Path) -> None:
         # (cm-chessboard uses that return value to allow picking up a piece —
         # returning false there made pieces unclickable).
         assert "INPUT_EVENT_TYPE.moveInputStarted" in page.text
+        # Repertoire owner color is injected into the page (orientation/input).
+        assert "const PLAYER_COLOR = 'white' === 'black'" in page.text
         # No "next card" button: advancement is automatic.
         assert 'id="next"' not in page.text
         assert "ADVANCE_CORRECT_MS" in page.text
@@ -280,11 +369,12 @@ def test_server_srs_flow(workspace: Path) -> None:
 
         # -- repertoires list ----------------------------------------------------
         reps = httpx.get(base + "/api/repertoires", timeout=5).json()
-        assert reps["repertoires"] == ["test-rep"]
+        assert reps["repertoires"] == ["test-rep", "test-rep-black"]
 
         # -- first card: highest-priority new card (root) ------------------------
         state = httpx.get(base + "/api/state?name=test-rep", timeout=5).json()
         assert state["done"] is False
+        assert state["player_color"] == "white"
         assert state["card"]["position_key"] == K0
         sans = {state["card"]["move_san"]} | {a["san"] for a in state["card"]["alternatives"]}
         assert sans == {"Nf3", "Bc4"}
@@ -380,6 +470,93 @@ def test_server_srs_flow(workspace: Path) -> None:
         reset = httpx.post(base + "/api/reset", json={"name": "test-rep"}, timeout=5).json()
         assert reset["reset"] == 3
         assert reset["counts"] == {"due": 0, "new": 3, "total": 3}
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+def _check_black_payload_consistency() -> None:
+    """Replay the black fixture moves: keys must match the FENs."""
+    import chess
+
+    from chesscoach.opponent import position_key
+
+    board = chess.Board(ROOT_FEN_B)
+    assert position_key(board) == K0B
+    board.push(chess.Move.from_uci("d7d5"))
+    assert position_key(board) == K1B
+    board.push(chess.Move.from_uci("e4d5"))
+    assert position_key(board) == K2B
+    board = chess.Board(ROOT_FEN_B)
+    board.push(chess.Move.from_uci("d7d5"))
+    board.push(chess.Move.from_uci("g1f3"))
+    assert position_key(board) == K3B
+
+
+def test_server_black_repertoire_flow(workspace: Path) -> None:
+    """A Black-owned repertoire: cards, page color, answer flow, continuation."""
+    _check_black_payload_consistency()
+    port = _free_port()
+    proc = _start_server(workspace, port, name="test-rep-black")
+    base = f"http://127.0.0.1:{port}"
+    try:
+        # -- page: owner color injected (orientation + input + label) ------------
+        page = httpx.get(base + "/?name=test-rep-black", timeout=5)
+        assert page.status_code == 200
+        assert "const PLAYER_COLOR = 'black' === 'black'" in page.text
+        assert "Aux Noirs" in page.text
+        assert "https://" not in page.text
+
+        # -- first card: the Black root node --------------------------------------
+        state = httpx.get(base + "/api/state?name=test-rep-black", timeout=5).json()
+        assert state["done"] is False
+        assert state["player_color"] == "black"
+        assert state["card"]["position_key"] == K0B
+        assert state["card"]["move_san"] == "d5"
+        assert "d7d5" in state["card"]["legal_moves"]
+        assert state["card"]["note"] == "Note de test noir : pourquoi d5."
+        assert state["counts"] == {"due": 0, "new": 3, "total": 3}
+
+        # -- correct Black answer: opponent reply auto-played, line continues -----
+        answer = httpx.post(
+            base + "/api/answer",
+            json={"name": "test-rep-black", "position_key": K0B, "move": "d7d5"},
+            timeout=5,
+        ).json()
+        assert answer["correct"] is True
+        assert answer["played_san"] == "d5"
+        assert answer["continuation_san"] == "exd5"  # most likely White reply
+        assert answer["expected_fen"] == K1B + " 0 2"
+        assert answer["next_fen"] == K2B + " 0 2"
+        assert answer["next_card"] is not None
+        assert answer["next_card"]["position_key"] == K2B
+        assert answer["next_card"]["move_san"] == "Qxd5"
+        assert answer["card"]["reps"] == 1
+
+        # -- wrong Black answer: lapse, but the line still continues from d5 -----
+        wrong = httpx.post(
+            base + "/api/answer",
+            json={"name": "test-rep-black", "position_key": K0B, "move": "g8f6"},
+            timeout=5,
+        ).json()
+        assert wrong["correct"] is False
+        assert wrong["played_san"] == "Nf6"
+        assert wrong["expected_san"] == "d5"
+        assert wrong["card"]["lapses"] == 1
+        assert wrong["expected_fen"] == K1B + " 0 2"
+        assert wrong["next_card"] is not None
+        assert wrong["next_card"]["position_key"] == K2B
+
+        # -- illegal move rejected --------------------------------------------------
+        illegal = httpx.post(
+            base + "/api/answer",
+            json={"name": "test-rep-black", "position_key": K0B, "move": "e2e4"},
+            timeout=5,
+        )
+        assert illegal.status_code == 400
     finally:
         proc.terminate()
         try:

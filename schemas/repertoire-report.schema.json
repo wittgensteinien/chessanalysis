@@ -250,7 +250,7 @@
   },
   "properties": {
     "schema_version": {
-      "const": "1.3.0",
+      "const": "1.4.0",
       "type": "string"
     },
     "generated_at": {
@@ -263,6 +263,11 @@
     },
     "root_fen": {
       "title": "Root Fen",
+      "type": "string"
+    },
+    "player_color": {
+      "default": "white",
+      "title": "Player Color",
       "type": "string"
     },
     "budget_positions": {

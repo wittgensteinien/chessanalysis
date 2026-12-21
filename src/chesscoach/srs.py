@@ -1,7 +1,8 @@
 """Spaced-repetition scheduling (SM-2-lite) for repertoire training.
 
 Local-only tool: schedules the review of repertoire
-positions — the White-to-move nodes that carry a recommended main move.
+positions — the repertoire owner's nodes (``report.player_color``) that
+carry a recommended main move.
 Transparent deterministic algorithm, no LLM, no network; state lives in the
 git-ignored SQLite database (`srs_cards` table).
 
@@ -31,7 +32,7 @@ RELEARN_MINUTES = 10
 
 @dataclass(frozen=True)
 class CardDef:
-    """A trainable position: White to move with a recommended main move."""
+    """A trainable position: repertoire owner to move, with a main move."""
 
     position_key: str
     fen: str
@@ -67,7 +68,11 @@ class CardState:
 
 
 def build_cards(report: RepertoireReport) -> list[CardDef]:
-    """Extract trainable cards from a stored repertoire report."""
+    """Extract trainable cards from a stored repertoire report.
+
+    Cards are the repertoire owner's positions (``report.player_color``)
+    that carry a recommended main move.
+    """
     cards = [
         CardDef(
             position_key=node.position_key,
@@ -79,7 +84,7 @@ def build_cards(report: RepertoireReport) -> list[CardDef]:
             alternatives=tuple((a.uci, a.san) for a in node.alternatives),
         )
         for node in report.nodes
-        if node.side_to_move == "white" and node.main_move is not None
+        if node.side_to_move == report.player_color and node.main_move is not None
     ]
     cards.sort(key=lambda c: (c.ply, -c.priority, c.position_key))
     return cards
