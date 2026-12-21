@@ -17,7 +17,7 @@ decide how to report. No synthetic data is ever substituted.
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 
 import httpx
@@ -101,7 +101,7 @@ class ChesscomClient:
             self._last_request_at = time.monotonic()
 
             if response.status_code == 200:
-                return response.json()
+                return cast(dict[str, Any], response.json())
             if response.status_code == 404:
                 raise ChesscomApiError(f"not found: {path}", status_code=404)
             if response.status_code == 429 or response.status_code >= 500:

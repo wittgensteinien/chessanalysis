@@ -45,6 +45,13 @@ uv run chesscoach stats --time-class blitz --color white
 uv run chesscoach privacy-check           # audit tracked files for personal data
 uv run chesscoach privacy-check --staged  # pre-commit mode
 uv run chesscoach config show             # effective config, sensitive values masked
+
+# Engine analysis
+uv run chesscoach engine benchmark --json          # tier timings on this machine
+uv run chesscoach position analyze --fen "<FEN>" --tier standard --json
+uv run chesscoach analyze --limit 10 --ply-limit 20 --tier auto
+uv run chesscoach analyze --tier screening --json   # cheap full pass
+uv run chesscoach weaknesses --json                 # recurring weakness report
 ```
 
 All commands support `--json` with a `schema_version` field; JSON output is
@@ -76,6 +83,22 @@ or configuration error.
   staged files for local-config values, machine identifiers, absolute home
   paths, non-allowlisted emails, private keys and forbidden files (local
   config, databases, logs, credentials, model weights, `data/`).
+- **Engine analysis** (`chesscoach.engine`): Stockfish 19 via
+  UCI (python-chess), three progressive tiers — screening (depth 13,
+  MultiPV 1), standard (19/3), deep (22/5), all configurable. Evaluations
+  normalized to White's perspective with mate scores kept separate from
+  centipawns; the played move is always explicitly evaluated (position
+  after the move analysed directly); cache keyed by FEN + engine version +
+  parameters (+ history digest for repetition-sensitive positions);
+  incremental per-game state; `auto` mode escalates screening → standard →
+  deep only on detected losses. Measured on the target M1 Pro
+  (4 threads, 256 MB hash): **~127 ms/position screening, ~5.6 s standard,
+  ~25.8 s deep** — which is why deep is reserved for critical positions.
+- **Weaknesses** (`chesscoach.weaknesses`): recurring
+  early-game weaknesses by ECO (opening-phase average loss, sample sizes
+  always shown), loss distribution by game phase, top individual losses
+  with played move vs engine best move. Engine loss, empirical outcomes
+  and (future) human probabilities are kept strictly separate.
 
 ## Data and privacy model
 
@@ -93,28 +116,38 @@ or configuration error.
   `.git/hooks` — run the check manually before committing in that case.
 - JSON output is redacted by default; findings never print matched values.
 
-## Testing
+## Testing policy
+
+**No unit tests.** Type checking is mandatory (`mypy --strict` on `src/`
+and `tests/`). Tests are end-to-end (real CLI in a subprocess) and, only
+when necessary, live integration tests (real network / real engine) —
+all opt-in for anything external:
 
 ```sh
+uv run mypy                                   # type checking (required, strict)
+uv run pytest                                 # offline E2E tests (subprocess CLI)
+CHESSCOACH_RUN_INTEGRATION=1 uv run pytest -m integration   # live API + engine + full pipeline
 uv run ruff check . && uv run ruff format --check .
-# live API tests (opt-in, uses your configured username, minimal requests):
-CHESSCOACH_RUN_INTEGRATION=1 uv run pytest -m integration
+uv run python scripts/export_schemas.py       # regenerate JSON Schemas
 ```
-
-JSON Schemas are regenerated with `uv run python scripts/export_schemas.py`.
 
 ## Project structure
 
 ```
 src/chesscoach/
-├── cli.py            # Typer CLI: doctor, sync, stats, privacy-check, config
+├── cli.py            # Typer CLI: doctor, sync, stats, analyze, weaknesses,
+│                     #   position analyze, engine benchmark, privacy-check, config
 ├── config.py         # Pydantic config, TOML loading, redaction
-├── db.py             # SQLite schema and sessions
+├── db.py             # SQLite schema (games, sync_state, analysis cache) + sessions
 ├── models.py         # internal domain models
 ├── schemas.py        # versioned JSON output models
 ├── schema_export.py  # JSON Schema generation
 ├── stats.py          # descriptive statistics
+├── weaknesses.py     # recurring weakness aggregation
 ├── privacy.py        # privacy audit
+├── engine/
+│   ├── stockfish.py  # UCI wrapper: tiers, White-POV scores, mate separate, cache
+│   └── analyzer.py    # move assessment, tier escalation, incremental pipeline, benchmark
 └── chesscom/
     ├── client.py     # Published Data API client (throttle, retries)
     └── ingest.py     # archives -> SQLite (dedup, incremental, filters)

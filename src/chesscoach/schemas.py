@@ -16,7 +16,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 
 Status = Literal["ok", "warn", "fail"]
 
@@ -145,3 +145,141 @@ class PrivacyReport(BaseModel):
     scanned_files: int
     findings: list[PrivacyFinding] = Field(default_factory=list)
     ok: bool
+
+
+# ---------------------------------------------------------------------------
+# engine / position analysis
+# ---------------------------------------------------------------------------
+
+
+class Score(BaseModel):
+    """Evaluation normalized to White's perspective.
+
+    Exactly one of ``cp`` / ``mate`` is set: mate scores are never converted
+    to centipawns (they are handled separately everywhere downstream).
+    """
+
+    cp: int | None = None  # centipawns, positive = White is better
+    mate: int | None = None  # mate in N moves, positive = White mates
+
+
+class PvLine(BaseModel):
+    rank: int
+    move_uci: str
+    move_san: str
+    score: Score
+    pv_san: list[str] = Field(default_factory=list)
+
+
+class PositionAnalysis(BaseModel):
+    schema_version: str = SCHEMA_VERSION
+    fen: str
+    tier: str
+    depth: int
+    multipv: int
+    engine: str
+    side_to_move: str  # 'white' | 'black'
+    lines: list[PvLine]
+    analysed_at: str
+    cache_hit: bool = False
+
+
+class TierResult(BaseModel):
+    tier: str
+    depth: int
+    multipv: int
+    positions: int
+    total_seconds: float
+    ms_per_position: float
+
+
+class BenchmarkReport(BaseModel):
+    schema_version: str = SCHEMA_VERSION
+    generated_at: str
+    engine: str
+    threads: int
+    hash_mb: int
+    tiers: list[TierResult]
+
+
+class GameAnalysisSummary(BaseModel):
+    game_id: int
+    plies_analysed: int
+    player_moves_assessed: int
+    worst_classification: str
+    max_loss_cp: int | None
+
+
+class AnalyzeReport(BaseModel):
+    schema_version: str = SCHEMA_VERSION
+    generated_at: str
+    engine: str
+    tier_mode: str
+    ply_limit: int
+    games_considered: int
+    games_analysed: int
+    games_skipped_incremental: int
+    positions_analysed: int
+    cache_hits: int
+    duration_seconds: float
+    positions_per_second: float | None
+    games: list[GameAnalysisSummary] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# weaknesses
+# ---------------------------------------------------------------------------
+
+
+class ClassificationCounts(BaseModel):
+    ok: int = 0
+    inaccuracy: int = 0
+    mistake: int = 0
+    blunder: int = 0
+    mate_missed: int = 0
+    mate_allowed: int = 0
+
+
+class EcoWeakness(BaseModel):
+    eco: str
+    opening: str | None = None
+    games: int  # games with at least one assessment in this ECO
+    assessments: int
+    opening_assessments: int  # ply <= opening_ply_limit
+    avg_loss_cp: float | None  # mover perspective, opening phase
+    avg_loss_all_cp: float | None
+    mistakes_or_worse: int  # mistake + blunder + mate_*
+    win_rate: float | None  # empirical results in this ECO (context, not eval)
+
+
+class PlyBucketWeakness(BaseModel):
+    bucket: str  # e.g. '1-10', '11-20', '21-30', '31+'
+    assessments: int
+    avg_loss_cp: float | None
+    mistakes_or_worse: int
+
+
+class LossPosition(BaseModel):
+    fen: str
+    eco: str | None
+    ply: int
+    move_san: str
+    best_move_san: str | None
+    loss_cp: int | None
+    classification: str
+    tier: str
+    played_month: str  # YYYY-MM
+
+
+class WeaknessReport(BaseModel):
+    schema_version: str = SCHEMA_VERSION
+    generated_at: str
+    min_games: int
+    opening_ply_limit: int
+    games_with_assessments: int
+    total_assessments: int
+    classifications: ClassificationCounts
+    avg_loss_cp: float | None
+    by_eco: list[EcoWeakness] = Field(default_factory=list)
+    by_ply_bucket: list[PlyBucketWeakness] = Field(default_factory=list)
+    top_losses: list[LossPosition] = Field(default_factory=list)

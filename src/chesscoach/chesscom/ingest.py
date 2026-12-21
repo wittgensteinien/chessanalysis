@@ -22,13 +22,13 @@ import re
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
 import chess.pgn
 
 from ..config import AppConfig
 from ..db import session
-from ..models import GameRecord, result_for_color
+from ..models import Color, GameRecord, Result, result_for_color
 from ..schemas import MonthSyncResult, SyncReport
 from .client import ChesscomApiError, ChesscomClient
 
@@ -135,7 +135,7 @@ def build_game_record(
     else:
         played_at = _parse_pgn_date(parsed.headers) or datetime.now(tz=UTC)
 
-    player_color: str | None = None
+    player_color: Color | None = None
     if white_name.lower() == username.lower():
         player_color = "white"
     elif black_name.lower() == username.lower():
@@ -163,11 +163,11 @@ def build_game_record(
         black_username=black_name or None,
         white_rating=_rating(white),
         black_rating=_rating(black),
-        result=result,  # type: ignore[arg-type] - validated above
+        result=cast(Result, result),  # validated against VALID_RESULTS above
         eco=eco,
         opening=opening,
-        player_color=player_color,  # type: ignore[arg-type]
-        player_result=player_result,  # type: ignore[arg-type]
+        player_color=player_color,
+        player_result=player_result,
         pgn=pgn,
         raw_json=json.dumps(game, ensure_ascii=False, sort_keys=True),
     )

@@ -1,0 +1,124 @@
+{
+  "$defs": {
+    "GameAnalysisSummary": {
+      "properties": {
+        "game_id": {
+          "title": "Game Id",
+          "type": "integer"
+        },
+        "plies_analysed": {
+          "title": "Plies Analysed",
+          "type": "integer"
+        },
+        "player_moves_assessed": {
+          "title": "Player Moves Assessed",
+          "type": "integer"
+        },
+        "worst_classification": {
+          "title": "Worst Classification",
+          "type": "string"
+        },
+        "max_loss_cp": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Max Loss Cp"
+        }
+      },
+      "required": [
+        "game_id",
+        "plies_analysed",
+        "player_moves_assessed",
+        "worst_classification",
+        "max_loss_cp"
+      ],
+      "title": "GameAnalysisSummary",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "const": "1.1.0",
+      "type": "string"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    },
+    "engine": {
+      "title": "Engine",
+      "type": "string"
+    },
+    "tier_mode": {
+      "title": "Tier Mode",
+      "type": "string"
+    },
+    "ply_limit": {
+      "title": "Ply Limit",
+      "type": "integer"
+    },
+    "games_considered": {
+      "title": "Games Considered",
+      "type": "integer"
+    },
+    "games_analysed": {
+      "title": "Games Analysed",
+      "type": "integer"
+    },
+    "games_skipped_incremental": {
+      "title": "Games Skipped Incremental",
+      "type": "integer"
+    },
+    "positions_analysed": {
+      "title": "Positions Analysed",
+      "type": "integer"
+    },
+    "cache_hits": {
+      "title": "Cache Hits",
+      "type": "integer"
+    },
+    "duration_seconds": {
+      "title": "Duration Seconds",
+      "type": "number"
+    },
+    "positions_per_second": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Positions Per Second"
+    },
+    "games": {
+      "items": {
+        "$ref": "#/$defs/GameAnalysisSummary"
+      },
+      "title": "Games",
+      "type": "array"
+    }
+  },
+  "required": [
+    "generated_at",
+    "engine",
+    "tier_mode",
+    "ply_limit",
+    "games_considered",
+    "games_analysed",
+    "games_skipped_incremental",
+    "positions_analysed",
+    "cache_hits",
+    "duration_seconds",
+    "positions_per_second"
+  ],
+  "title": "AnalyzeReport",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

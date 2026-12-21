@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -56,10 +56,56 @@ CREATE TABLE IF NOT EXISTS sync_state (
     PRIMARY KEY (site, year, month)
 );
 
+-- engine analysis cache and per-move assessments.
+-- Cache key = FEN + engine version + analysis parameters (+ history digest
+-- when the position is repetition-sensitive).
+CREATE TABLE IF NOT EXISTS position_analysis (
+    cache_key TEXT PRIMARY KEY,
+    fen TEXT NOT NULL,
+    engine TEXT NOT NULL,
+    depth INTEGER NOT NULL,
+    multipv INTEGER NOT NULL,
+    tier TEXT NOT NULL,
+    payload TEXT NOT NULL,              -- JSON PositionAnalysis
+    analysed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS game_analysis (
+    game_id INTEGER PRIMARY KEY REFERENCES games (id),
+    max_ply INTEGER NOT NULL,           -- deepest ply analysed so far
+    tier TEXT NOT NULL,                 -- highest tier reached
+    analysed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS move_assessments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_id INTEGER NOT NULL REFERENCES games (id),
+    ply INTEGER NOT NULL,
+    fen_before TEXT NOT NULL,
+    move_san TEXT NOT NULL,
+    move_uci TEXT NOT NULL,
+    mover_color TEXT NOT NULL,          -- 'white' | 'black' (side that played the move)
+    is_player INTEGER NOT NULL DEFAULT 0,
+    eval_before_cp INTEGER,             -- White POV; NULL when mate score
+    eval_before_mate INTEGER,           -- mate in N (positive = White mates)
+    eval_after_cp INTEGER,
+    eval_after_mate INTEGER,
+    loss_cp INTEGER,                    -- mover perspective, >= 0; NULL when mate involved
+    classification TEXT NOT NULL,       -- ok|inaccuracy|mistake|blunder|mate_missed|mate_allowed
+    best_move_san TEXT,
+    best_move_uci TEXT,
+    tier TEXT NOT NULL,
+    analysed_at TEXT NOT NULL,
+    UNIQUE (game_id, ply)
+);
+
 CREATE INDEX IF NOT EXISTS idx_games_played_at ON games (played_at);
 CREATE INDEX IF NOT EXISTS idx_games_eco ON games (eco);
 CREATE INDEX IF NOT EXISTS idx_games_time_class ON games (time_class);
 CREATE INDEX IF NOT EXISTS idx_games_player_result ON games (player_result);
+CREATE INDEX IF NOT EXISTS idx_assessments_game ON move_assessments (game_id);
+CREATE INDEX IF NOT EXISTS idx_assessments_class ON move_assessments (classification);
+CREATE INDEX IF NOT EXISTS idx_position_analysis_fen ON position_analysis (fen);
 """
 
 

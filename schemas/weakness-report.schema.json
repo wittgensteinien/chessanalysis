@@ -1,0 +1,303 @@
+{
+  "$defs": {
+    "ClassificationCounts": {
+      "properties": {
+        "ok": {
+          "default": 0,
+          "title": "Ok",
+          "type": "integer"
+        },
+        "inaccuracy": {
+          "default": 0,
+          "title": "Inaccuracy",
+          "type": "integer"
+        },
+        "mistake": {
+          "default": 0,
+          "title": "Mistake",
+          "type": "integer"
+        },
+        "blunder": {
+          "default": 0,
+          "title": "Blunder",
+          "type": "integer"
+        },
+        "mate_missed": {
+          "default": 0,
+          "title": "Mate Missed",
+          "type": "integer"
+        },
+        "mate_allowed": {
+          "default": 0,
+          "title": "Mate Allowed",
+          "type": "integer"
+        }
+      },
+      "title": "ClassificationCounts",
+      "type": "object"
+    },
+    "EcoWeakness": {
+      "properties": {
+        "eco": {
+          "title": "Eco",
+          "type": "string"
+        },
+        "opening": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Opening"
+        },
+        "games": {
+          "title": "Games",
+          "type": "integer"
+        },
+        "assessments": {
+          "title": "Assessments",
+          "type": "integer"
+        },
+        "opening_assessments": {
+          "title": "Opening Assessments",
+          "type": "integer"
+        },
+        "avg_loss_cp": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Avg Loss Cp"
+        },
+        "avg_loss_all_cp": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Avg Loss All Cp"
+        },
+        "mistakes_or_worse": {
+          "title": "Mistakes Or Worse",
+          "type": "integer"
+        },
+        "win_rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Win Rate"
+        }
+      },
+      "required": [
+        "eco",
+        "games",
+        "assessments",
+        "opening_assessments",
+        "avg_loss_cp",
+        "avg_loss_all_cp",
+        "mistakes_or_worse",
+        "win_rate"
+      ],
+      "title": "EcoWeakness",
+      "type": "object"
+    },
+    "LossPosition": {
+      "properties": {
+        "fen": {
+          "title": "Fen",
+          "type": "string"
+        },
+        "eco": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Eco"
+        },
+        "ply": {
+          "title": "Ply",
+          "type": "integer"
+        },
+        "move_san": {
+          "title": "Move San",
+          "type": "string"
+        },
+        "best_move_san": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Best Move San"
+        },
+        "loss_cp": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Loss Cp"
+        },
+        "classification": {
+          "title": "Classification",
+          "type": "string"
+        },
+        "tier": {
+          "title": "Tier",
+          "type": "string"
+        },
+        "played_month": {
+          "title": "Played Month",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fen",
+        "eco",
+        "ply",
+        "move_san",
+        "best_move_san",
+        "loss_cp",
+        "classification",
+        "tier",
+        "played_month"
+      ],
+      "title": "LossPosition",
+      "type": "object"
+    },
+    "PlyBucketWeakness": {
+      "properties": {
+        "bucket": {
+          "title": "Bucket",
+          "type": "string"
+        },
+        "assessments": {
+          "title": "Assessments",
+          "type": "integer"
+        },
+        "avg_loss_cp": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Avg Loss Cp"
+        },
+        "mistakes_or_worse": {
+          "title": "Mistakes Or Worse",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bucket",
+        "assessments",
+        "avg_loss_cp",
+        "mistakes_or_worse"
+      ],
+      "title": "PlyBucketWeakness",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "const": "1.1.0",
+      "type": "string"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    },
+    "min_games": {
+      "title": "Min Games",
+      "type": "integer"
+    },
+    "opening_ply_limit": {
+      "title": "Opening Ply Limit",
+      "type": "integer"
+    },
+    "games_with_assessments": {
+      "title": "Games With Assessments",
+      "type": "integer"
+    },
+    "total_assessments": {
+      "title": "Total Assessments",
+      "type": "integer"
+    },
+    "classifications": {
+      "$ref": "#/$defs/ClassificationCounts"
+    },
+    "avg_loss_cp": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Avg Loss Cp"
+    },
+    "by_eco": {
+      "items": {
+        "$ref": "#/$defs/EcoWeakness"
+      },
+      "title": "By Eco",
+      "type": "array"
+    },
+    "by_ply_bucket": {
+      "items": {
+        "$ref": "#/$defs/PlyBucketWeakness"
+      },
+      "title": "By Ply Bucket",
+      "type": "array"
+    },
+    "top_losses": {
+      "items": {
+        "$ref": "#/$defs/LossPosition"
+      },
+      "title": "Top Losses",
+      "type": "array"
+    }
+  },
+  "required": [
+    "generated_at",
+    "min_games",
+    "opening_ply_limit",
+    "games_with_assessments",
+    "total_assessments",
+    "classifications",
+    "avg_loss_cp"
+  ],
+  "title": "WeaknessReport",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

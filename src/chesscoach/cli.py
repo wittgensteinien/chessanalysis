@@ -73,7 +73,9 @@ def _redact(text: str, config: AppConfig, enabled: bool) -> str:
     return redact_text(text, redaction_map(config, machine_identifiers()))
 
 
-def _emit(payload: BaseModel | dict, config: AppConfig, as_json: bool, redact: bool) -> None:
+def _emit(
+    payload: BaseModel | dict[str, object], config: AppConfig, as_json: bool, redact: bool
+) -> None:
     """Print a report as JSON (redacted by default) or raise if not JSON."""
     data = payload.model_dump() if isinstance(payload, BaseModel) else payload
     text = json.dumps(data, indent=2, ensure_ascii=False)
@@ -180,8 +182,17 @@ def doctor(
 
     # Stockfish
     stockfish = config.engine.stockfish_path
-    if Path(stockfish).exists() or shutil.which("stockfish"):
-        add("stockfish", "ok", stockfish)
+    resolved = stockfish if Path(stockfish).exists() else shutil.which("stockfish")
+    if resolved:
+        version = ""
+        try:
+            proc = subprocess.run(
+                [resolved, "--help"], capture_output=True, text=True, timeout=10, check=False
+            )
+            version = proc.stdout.splitlines()[0] if proc.stdout else ""
+        except (OSError, subprocess.SubprocessError):
+            pass
+        add("stockfish", "ok", version or resolved)
     else:
         add(
             "stockfish",
@@ -383,16 +394,17 @@ def stats(
     for name, outcome in report.by_time_class.items():
         _echo(_outcome_line(name, outcome), config, redact)
     _echo("openings by frequency:", config, redact)
-    for stat in report.openings_by_frequency:
-        _echo(_eco_line(stat), config, redact)
+    for eco_stat in report.openings_by_frequency:
+        _echo(_eco_line(eco_stat), config, redact)
     _echo("openings by performance (min sample):", config, redact)
-    for stat in report.openings_by_performance:
-        _echo(_eco_line(stat), config, redact)
+    for eco_stat in report.openings_by_performance:
+        _echo(_eco_line(eco_stat), config, redact)
     _echo("by opponent rating:", config, redact)
-    for stat in report.by_opponent_rating:
+    for bracket_stat in report.by_opponent_rating:
         _echo(
-            f"  {stat.bracket:<12} games={stat.games:<4} W={stat.wins:<3} D={stat.draws:<3} "
-            f"L={stat.losses:<3} win={_pct(stat.win_rate)}",
+            f"  {bracket_stat.bracket:<12} games={bracket_stat.games:<4} "
+            f"W={bracket_stat.wins:<3} D={bracket_stat.draws:<3} "
+            f"L={bracket_stat.losses:<3} win={_pct(bracket_stat.win_rate)}",
             config,
             redact,
         )
@@ -473,3 +485,259 @@ def config_show(
             if isinstance(values, dict):
                 for key, value in values.items():
                     typer.echo(f"{key} = {value!r}")
+
+
+# ---------------------------------------------------------------------------
+# analyze
+# ---------------------------------------------------------------------------
+
+
+@app.command()
+def analyze(
+    ctx: typer.Context,
+    json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
+    limit: int | None = typer.Option(None, "--limit", help="Max games (most recent first)."),
+    ply_limit: int | None = typer.Option(None, "--ply-limit", help="Max ply depth per game."),
+    tier: str = typer.Option("auto", "--tier", help="auto|screening|standard|deep."),
+    force: bool = typer.Option(False, "--force", help="Re-analyse already analysed games."),
+    no_redact: bool = typer.Option(False, "--no-redact", help="Do not mask sensitive values."),
+) -> None:
+    """Analyse imported games with Stockfish (progressive tiers, incremental)."""
+    from typing import cast
+
+    from .engine.analyzer import TierMode, analyze_games
+    from .engine.stockfish import EngineUnavailableError
+
+    config, _ = _load(ctx)
+    redact = not no_redact
+    if tier not in ("auto", "screening", "standard", "deep"):
+        raise typer.BadParameter("--tier must be one of: auto, screening, standard, deep")
+    try:
+        report = analyze_games(
+            config,
+            db_path_for(_data_dir(config)),
+            limit=limit,
+            ply_limit=ply_limit,
+            tier_mode=cast(TierMode, tier),
+            force=force,
+        )
+    except EngineUnavailableError as exc:
+        _echo(f"error: {exc}", config, redact)
+        raise typer.Exit(code=2) from None
+
+    if json_output:
+        _emit(report, config, True, redact)
+    else:
+        _echo(f"analyze — {report.engine} (tier mode: {report.tier_mode})", config, redact)
+        for game in report.games:
+            _echo(
+                f"  game {game.game_id}: plies={game.plies_analysed} "
+                f"assessed={game.player_moves_assessed} worst={game.worst_classification} "
+                f"max_loss={game.max_loss_cp}",
+                config,
+                redact,
+            )
+        throughput = (
+            f" · {report.positions_per_second} pos/s" if report.positions_per_second else ""
+        )
+        _echo(
+            f"games: {report.games_analysed}/{report.games_considered} analysed "
+            f"({report.games_skipped_incremental} skipped incremental) · "
+            f"positions={report.positions_analysed} · cache_hits={report.cache_hits} · "
+            f"{report.duration_seconds}s{throughput}",
+            config,
+            redact,
+        )
+
+
+# ---------------------------------------------------------------------------
+# weaknesses
+# ---------------------------------------------------------------------------
+
+
+@app.command()
+def weaknesses(
+    ctx: typer.Context,
+    json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
+    min_games: int = typer.Option(3, "--min-games", help="Min games per ECO to be listed."),
+    top: int = typer.Option(10, "--top", help="Number of top loss positions to list."),
+    no_redact: bool = typer.Option(False, "--no-redact", help="Do not mask sensitive values."),
+) -> None:
+    """Recurring weakness report over analysed games (player moves only)."""
+    from .weaknesses import compute_weaknesses
+
+    config, _ = _load(ctx)
+    redact = not no_redact
+    report = compute_weaknesses(
+        db_path_for(_data_dir(config)),
+        min_games=min_games,
+        opening_ply_limit=config.engine.opening_ply_limit,
+        top_n=top,
+    )
+
+    if json_output:
+        _emit(report, config, True, redact)
+        return
+
+    _echo(
+        f"weaknesses — {report.total_assessments} assessments over "
+        f"{report.games_with_assessments} games (min {report.min_games} games/ECO)",
+        config,
+        redact,
+    )
+    c = report.classifications
+    _echo(
+        f"classifications: ok={c.ok} inaccuracy={c.inaccuracy} mistake={c.mistake} "
+        f"blunder={c.blunder} mate_missed={c.mate_missed} mate_allowed={c.mate_allowed} · "
+        f"avg_loss={report.avg_loss_cp}cp",
+        config,
+        redact,
+    )
+    _echo("by ECO (recurring, opening phase avg loss):", config, redact)
+    for eco in report.by_eco:
+        _echo(
+            f"  {eco.eco:<6} games={eco.games:<4} opening_assess={eco.opening_assessments:<4} "
+            f"avg_opening_loss={eco.avg_loss_cp}cp mistakes+={eco.mistakes_or_worse} "
+            f"win_rate={_pct(eco.win_rate)}",
+            config,
+            redact,
+        )
+    _echo("by game phase:", config, redact)
+    for bucket in report.by_ply_bucket:
+        _echo(
+            f"  ply {bucket.bucket:<6} assessments={bucket.assessments:<4} "
+            f"avg_loss={bucket.avg_loss_cp}cp mistakes+={bucket.mistakes_or_worse}",
+            config,
+            redact,
+        )
+    _echo("top loss positions:", config, redact)
+    for pos in report.top_losses:
+        _echo(
+            f"  {pos.played_month} ply={pos.ply:<3} {pos.classification:<12} "
+            f"loss={pos.loss_cp}cp played={pos.move_san} best={pos.best_move_san} eco={pos.eco}",
+            config,
+            redact,
+        )
+
+
+# ---------------------------------------------------------------------------
+# position
+# ---------------------------------------------------------------------------
+
+position_app = typer.Typer(help="Single-position operations.", no_args_is_help=True)
+app.add_typer(position_app, name="position")
+
+
+@position_app.command("analyze")
+def position_analyze(
+    ctx: typer.Context,
+    fen: str = typer.Option(..., "--fen", help="Position in FEN notation."),
+    tier: str = typer.Option("standard", "--tier", help="screening|standard|deep."),
+    depth: int | None = typer.Option(None, "--depth", help="Override tier depth."),
+    multipv: int | None = typer.Option(None, "--multipv", help="Override tier MultiPV."),
+    json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
+    no_redact: bool = typer.Option(False, "--no-redact", help="Do not mask sensitive values."),
+) -> None:
+    """Analyse a single position with Stockfish (cached by FEN+engine+params)."""
+    import chess
+
+    from .engine.stockfish import (
+        TIER_NAMES,
+        EngineUnavailableError,
+        StockfishEngine,
+        tier_params,
+    )
+
+    config, _ = _load(ctx)
+    redact = not no_redact
+    if tier not in TIER_NAMES:
+        raise typer.BadParameter(f"--tier must be one of: {', '.join(TIER_NAMES)}")
+    try:
+        board = chess.Board(fen)
+    except ValueError as exc:
+        raise typer.BadParameter(f"invalid FEN: {exc}") from None
+
+    with session(db_path_for(_data_dir(config))) as conn:
+        engine = StockfishEngine(config.engine, conn)
+        try:
+            if depth is not None or multipv is not None:
+                base_depth, base_multipv = tier_params(config.engine, tier)
+                analysis = engine.analyse(
+                    board,
+                    depth=depth if depth is not None else base_depth,
+                    multipv=multipv if multipv is not None else base_multipv,
+                    tier=tier,
+                )
+            else:
+                analysis = engine.analyse_tier(board, tier)
+        except EngineUnavailableError as exc:
+            _echo(f"error: {exc}", config, redact)
+            raise typer.Exit(code=2) from None
+        finally:
+            engine.close()
+
+    if json_output:
+        _emit(analysis, config, True, redact)
+        return
+    cache_label = "cache hit" if analysis.cache_hit else "fresh"
+    _echo(
+        f"position — {analysis.engine} depth={analysis.depth} "
+        f"multipv={analysis.multipv} ({cache_label})",
+        config,
+        redact,
+    )
+    for line in analysis.lines:
+        score = (
+            f"mate in {line.score.mate}" if line.score.mate is not None else f"{line.score.cp}cp"
+        )
+        _echo(
+            f"  {line.rank}. {line.move_san:<8} {score:>12}  pv: {' '.join(line.pv_san)}",
+            config,
+            redact,
+        )
+
+
+# ---------------------------------------------------------------------------
+# engine
+# ---------------------------------------------------------------------------
+
+engine_app = typer.Typer(help="Engine operations.", no_args_is_help=True)
+app.add_typer(engine_app, name="engine")
+
+
+@engine_app.command("benchmark")
+def engine_benchmark(
+    ctx: typer.Context,
+    json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
+    positions: int = typer.Option(3, "--positions", help="Positions timed per tier (max 4)."),
+    no_redact: bool = typer.Option(False, "--no-redact", help="Do not mask sensitive values."),
+) -> None:
+    """Benchmark analysis tiers on this machine (cache disabled)."""
+    from .engine.analyzer import run_benchmark
+    from .engine.stockfish import EngineUnavailableError
+
+    config, _ = _load(ctx)
+    redact = not no_redact
+    positions = max(1, min(positions, 4))
+    try:
+        report = run_benchmark(config, db_path_for(_data_dir(config)), positions_per_tier=positions)
+    except EngineUnavailableError as exc:
+        _echo(f"error: {exc}", config, redact)
+        raise typer.Exit(code=2) from None
+
+    if json_output:
+        _emit(report, config, True, redact)
+        return
+    _echo(
+        f"benchmark — {report.engine} threads={report.threads} hash={report.hash_mb}MB",
+        config,
+        redact,
+    )
+    for tier in report.tiers:
+        _echo(
+            f"  {tier.tier:<10} depth={tier.depth:<3} multipv={tier.multipv} "
+            f"positions={tier.positions} total={tier.total_seconds}s "
+            f"({tier.ms_per_position} ms/position)",
+            config,
+            redact,
+        )

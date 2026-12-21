@@ -70,7 +70,14 @@ class EngineConfig(BaseModel):
     standard_multipv: int = 3
     deep_depth: int = 22
     deep_multipv: int = 5
+    # Opening phase boundary: positions up to this ply are analysed first.
     opening_ply_limit: int = 20
+    # Default maximum ply depth of the `analyze` command.
+    max_analysis_ply: int = 40
+    # Evaluation-loss classification thresholds (centipawns, mover perspective).
+    inaccuracy_cp: int = 50
+    mistake_cp: int = 150
+    blunder_cp: int = 300
 
 
 class MaiaConfig(BaseModel):

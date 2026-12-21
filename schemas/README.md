@@ -27,3 +27,7 @@ shape changes:
 | `sync-report.schema.json` | `chesscoach sync --json` |
 | `stats-report.schema.json` | `chesscoach stats --json` |
 | `privacy-report.schema.json` | `chesscoach privacy-check --json` |
+| `position-analysis.schema.json` | `chesscoach position analyze --json` |
+| `analyze-report.schema.json` | `chesscoach analyze --json` |
+| `weakness-report.schema.json` | `chesscoach weaknesses --json` |
+| `benchmark-report.schema.json` | `chesscoach engine benchmark --json` |

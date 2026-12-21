@@ -47,7 +47,14 @@ standard_depth = 19
 standard_multipv = 3
 deep_depth = 22
 deep_multipv = 5
+# Opening phase boundary: positions up to this ply are analysed first.
 opening_ply_limit = 20
+# Default maximum ply depth of the `analyze` command.
+max_analysis_ply = 40
+# Evaluation-loss classification thresholds (centipawns, mover perspective).
+inaccuracy_cp = 50
+mistake_cp = 150
+blunder_cp = 300
 
 [maia]
 # Maia-3 weights. Human move prediction, NOT evaluation.

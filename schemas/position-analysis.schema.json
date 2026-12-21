@@ -1,0 +1,128 @@
+{
+  "$defs": {
+    "PvLine": {
+      "properties": {
+        "rank": {
+          "title": "Rank",
+          "type": "integer"
+        },
+        "move_uci": {
+          "title": "Move Uci",
+          "type": "string"
+        },
+        "move_san": {
+          "title": "Move San",
+          "type": "string"
+        },
+        "score": {
+          "$ref": "#/$defs/Score"
+        },
+        "pv_san": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Pv San",
+          "type": "array"
+        }
+      },
+      "required": [
+        "rank",
+        "move_uci",
+        "move_san",
+        "score"
+      ],
+      "title": "PvLine",
+      "type": "object"
+    },
+    "Score": {
+      "description": "Evaluation normalized to White's perspective.\n\nExactly one of ``cp`` / ``mate`` is set: mate scores are never converted\nto centipawns (they are handled separately everywhere downstream).",
+      "properties": {
+        "cp": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cp"
+        },
+        "mate": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mate"
+        }
+      },
+      "title": "Score",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "const": "1.1.0",
+      "type": "string"
+    },
+    "fen": {
+      "title": "Fen",
+      "type": "string"
+    },
+    "tier": {
+      "title": "Tier",
+      "type": "string"
+    },
+    "depth": {
+      "title": "Depth",
+      "type": "integer"
+    },
+    "multipv": {
+      "title": "Multipv",
+      "type": "integer"
+    },
+    "engine": {
+      "title": "Engine",
+      "type": "string"
+    },
+    "side_to_move": {
+      "title": "Side To Move",
+      "type": "string"
+    },
+    "lines": {
+      "items": {
+        "$ref": "#/$defs/PvLine"
+      },
+      "title": "Lines",
+      "type": "array"
+    },
+    "analysed_at": {
+      "title": "Analysed At",
+      "type": "string"
+    },
+    "cache_hit": {
+      "default": false,
+      "title": "Cache Hit",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "fen",
+    "tier",
+    "depth",
+    "multipv",
+    "engine",
+    "side_to_move",
+    "lines",
+    "analysed_at"
+  ],
+  "title": "PositionAnalysis",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

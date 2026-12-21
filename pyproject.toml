@@ -20,6 +20,7 @@ chesscoach = "chesscoach.cli:app"
 
 [dependency-groups]
 dev = [
+    "mypy>=1.13",
     "pytest>=8.3",
     "ruff>=0.6",
 ]
@@ -34,9 +35,25 @@ packages = ["src/chesscoach"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-    "integration: hits external network services; skipped unless CHESSCOACH_RUN_INTEGRATION=1",
+    "integration: hits external services (network, real engine); opt-in only",
+    "e2e: end-to-end CLI tests via subprocess",
 ]
+# Offline E2E tests run by default; live integration tests are opt-in:
+#   CHESSCOACH_RUN_INTEGRATION=1 uv run pytest -m integration
 addopts = "-m 'not integration' -v"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+show_error_codes = true
+files = ["src", "tests"]
+
+[[tool.mypy.overrides]]
+# Third-party packages without complete type stubs.
+module = ["chess.*", "typer.*", "click.*"]
+ignore_missing_imports = true
 
 [tool.ruff]
 target-version = "py312"

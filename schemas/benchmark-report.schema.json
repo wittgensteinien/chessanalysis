@@ -1,0 +1,81 @@
+{
+  "$defs": {
+    "TierResult": {
+      "properties": {
+        "tier": {
+          "title": "Tier",
+          "type": "string"
+        },
+        "depth": {
+          "title": "Depth",
+          "type": "integer"
+        },
+        "multipv": {
+          "title": "Multipv",
+          "type": "integer"
+        },
+        "positions": {
+          "title": "Positions",
+          "type": "integer"
+        },
+        "total_seconds": {
+          "title": "Total Seconds",
+          "type": "number"
+        },
+        "ms_per_position": {
+          "title": "Ms Per Position",
+          "type": "number"
+        }
+      },
+      "required": [
+        "tier",
+        "depth",
+        "multipv",
+        "positions",
+        "total_seconds",
+        "ms_per_position"
+      ],
+      "title": "TierResult",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "const": "1.1.0",
+      "type": "string"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    },
+    "engine": {
+      "title": "Engine",
+      "type": "string"
+    },
+    "threads": {
+      "title": "Threads",
+      "type": "integer"
+    },
+    "hash_mb": {
+      "title": "Hash Mb",
+      "type": "integer"
+    },
+    "tiers": {
+      "items": {
+        "$ref": "#/$defs/TierResult"
+      },
+      "title": "Tiers",
+      "type": "array"
+    }
+  },
+  "required": [
+    "generated_at",
+    "engine",
+    "threads",
+    "hash_mb",
+    "tiers"
+  ],
+  "title": "BenchmarkReport",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

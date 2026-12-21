@@ -5,13 +5,29 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .schemas import SCHEMA_VERSION, DoctorReport, PrivacyReport, StatsReport, SyncReport
+from pydantic import BaseModel
 
-MODELS = {
+from .schemas import (
+    SCHEMA_VERSION,
+    AnalyzeReport,
+    BenchmarkReport,
+    DoctorReport,
+    PositionAnalysis,
+    PrivacyReport,
+    StatsReport,
+    SyncReport,
+    WeaknessReport,
+)
+
+MODELS: dict[str, type[BaseModel]] = {
     "doctor-report": DoctorReport,
     "sync-report": SyncReport,
     "stats-report": StatsReport,
     "privacy-report": PrivacyReport,
+    "position-analysis": PositionAnalysis,
+    "analyze-report": AnalyzeReport,
+    "weakness-report": WeaknessReport,
+    "benchmark-report": BenchmarkReport,
 }
 
 

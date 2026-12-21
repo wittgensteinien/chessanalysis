@@ -16,15 +16,15 @@ from pathlib import Path
 
 import pytest
 
+from chesscoach.config import AppConfig, load_config
+
 pytestmark = pytest.mark.integration
 
 RUN_INTEGRATION = os.environ.get("CHESSCOACH_RUN_INTEGRATION") == "1"
 
 
-def _real_config():
-    from chesscoach.config import load_config
-
-    # Deliberately NOT the conftest fixture: integration tests use the real
+def _real_config() -> tuple[AppConfig, Path]:
+    # Deliberately no shared fixture: integration tests use the real
     # local configuration file in the current working directory.
     config, path = load_config()
     return config, path
