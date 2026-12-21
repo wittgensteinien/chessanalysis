@@ -16,7 +16,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-SCHEMA_VERSION = "1.2.0"
+SCHEMA_VERSION = "1.3.0"
 
 Status = Literal["ok", "warn", "fail"]
 
@@ -362,3 +362,87 @@ class OpponentReplyReport(BaseModel):
     weights: dict[str, float] = Field(default_factory=dict)  # blend weights applied
     replies: list[OpponentReply] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Repertoire optimization
+# ---------------------------------------------------------------------------
+
+
+class RepertoireMove(BaseModel):
+    uci: str
+    san: str
+    probability: float | None = None  # encounter probability (Black replies); 1.0 mainline
+    eval_cp: int | None = None  # White POV after the move; None when mate
+    eval_mate: int | None = None  # mate in N (positive = White mates)
+    source: str = ""  # 'stockfish' | 'history' | 'maia' | 'blend'
+    hist_count: int = 0  # times played at this position in own games
+    hist_win_rate: float | None = None  # own results with this move (mover perspective)
+
+
+class RepertoireNode(BaseModel):
+    position_key: str  # 4-field FEN (transposition-deduplicated)
+    fen: str
+    ply: int  # depth from root
+    side_to_move: str  # 'white' | 'black'
+    priority: float  # reach probability from root
+    expanded: bool = False
+    budget_limited: bool = False  # expansion cut short by the learning budget
+    main_move: RepertoireMove | None = None  # recommended move (White nodes)
+    alternatives: list[RepertoireMove] = Field(default_factory=list)  # evaluated, not chosen
+    replies: list[RepertoireMove] = Field(default_factory=list)  # covered Black replies
+    uncovered_replies: list[RepertoireMove] = Field(default_factory=list)  # beyond budget/depth
+    coverage: float | None = None  # covered probability mass (Black nodes)
+    children: list[str] = Field(default_factory=list)  # position keys
+
+
+class DeepValidationEntry(BaseModel):
+    """Deep-tier re-check of one mainline White decision."""
+
+    position_key: str
+    fen: str
+    main_move_san: str
+    deep_best_san: str | None = None
+    eval_cp: int | None = None  # main move evaluation, White POV; None when mate
+    eval_mate: int | None = None
+    loss_cp: float | None = None  # vs deep best (mate compared as ±10000cp)
+    ok: bool = True
+
+
+class RepertoireReport(BaseModel):
+    schema_version: str = SCHEMA_VERSION
+    generated_at: str
+    name: str
+    root_fen: str
+    budget_positions: int
+    max_depth_plies: int
+    nodes: list[RepertoireNode] = Field(default_factory=list)
+    total_positions: int = 0
+    main_line_san: list[str] = Field(default_factory=list)
+    min_coverage: float | None = None
+    avg_coverage: float | None = None
+    engine: str = ""
+    maia_elo: int = 0
+    expansion_tier: str = ""
+    deep_validation: list[DeepValidationEntry] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+
+
+class ValidationIssue(BaseModel):
+    kind: str  # 'illegal_move' | 'fen_mismatch' | 'budget_exceeded' | 'coverage_low' | 'eval_loss'
+    detail: str
+    position_key: str | None = None
+
+
+class RepertoireValidationReport(BaseModel):
+    schema_version: str = SCHEMA_VERSION
+    generated_at: str
+    repertoire_name: str
+    ok: bool
+    positions_checked: int = 0
+    moves_checked: int = 0
+    budget_ok: bool = True
+    coverage_ok: bool = True
+    eval_ok: bool = True
+    min_coverage: float | None = None
+    issues: list[ValidationIssue] = Field(default_factory=list)

@@ -119,6 +119,27 @@ class RepertoireConfig(BaseModel):
     max_eval_loss_cp: int = 50
     target_rating: int = 1500
     target_time_control: str = "rapid"
+    # Scoring weights (transparent formula, see repertoire/scoring.py).
+    weight_eval: float = 1.0
+    weight_history: float = 1.0
+    weight_familiarity: float = 0.5
+    weight_complexity: float = 0.3
+    # History filters for the optimization (own games).
+    history_time_class: str = ""  # "" = use target_time_control
+    history_eco: str = ""  # "" = all ECO codes
+    history_min_opponent_rating: int = 0
+    history_max_opponent_rating: int = 9999
+    history_scan_games: int = 500
+    history_ply_limit: int = 20
+    # Engine tiers: expansion is cheaper, final mainline gets deep validation.
+    expansion_tier: str = "standard"
+    validation_tier: str = "deep"
+    validate_mainline_deep: bool = True  # deep re-check of mainline White moves
+    # Black reply coverage at each node.
+    max_replies_per_node: int = 4
+    min_reply_probability: float = 0.02
+    # Default root position for `repertoire generate` (empty = required via CLI).
+    root_fen: str = ""
 
 
 class AppConfig(BaseModel):

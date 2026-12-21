@@ -870,3 +870,199 @@ def opponent(
             parts.append(f"history={reply.history_count}")
         parts.append(f"p={reply.encounter_probability}")
         _echo(" ".join(parts), config, redact)
+
+
+# ---------------------------------------------------------------------------
+# repertoire
+# ---------------------------------------------------------------------------
+
+repertoire_app = typer.Typer(
+    help="Repertoire optimization under a learning budget.", no_args_is_help=True
+)
+app.add_typer(repertoire_app, name="repertoire")
+
+
+@repertoire_app.command("generate")
+def repertoire_generate(
+    ctx: typer.Context,
+    name: str = typer.Option("default", "--name", help="Repertoire name (stored locally)."),
+    root_fen: str | None = typer.Option(
+        None, "--root-fen", help="Root position FEN (default: repertoire.root_fen)."
+    ),
+    budget: int | None = typer.Option(
+        None, "--budget", help="Learning budget: max unique positions."
+    ),
+    depth: int | None = typer.Option(None, "--depth", help="Max opening depth in plies."),
+    json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
+    no_redact: bool = typer.Option(False, "--no-redact", help="Do not mask sensitive values."),
+) -> None:
+    """Generate an optimized repertoire tree (Stockfish + Maia-3 + own history)."""
+    from .engine.stockfish import EngineUnavailableError
+    from .repertoire import generate_repertoire
+
+    config, _ = _load(ctx)
+    redact = not no_redact
+    try:
+        report = generate_repertoire(
+            config,
+            db_path_for(_data_dir(config)),
+            name=name,
+            root_fen=root_fen,
+            budget=budget,
+            max_depth=depth,
+            progress=lambda message: typer.echo(message, err=True),
+        )
+    except (ValueError, EngineUnavailableError) as exc:
+        _echo(f"error: {exc}", config, redact)
+        raise typer.Exit(code=2) from None
+
+    if json_output:
+        _emit(report, config, True, redact)
+        return
+    _echo(
+        f"repertoire {report.name!r} — {report.total_positions}/{report.budget_positions} "
+        f"positions, depth<= {report.max_depth_plies} plies",
+        config,
+        redact,
+    )
+    _echo(
+        f"engine: {report.engine} (expansion tier: {report.expansion_tier}) · "
+        f"maia elo={report.maia_elo}",
+        config,
+        redact,
+    )
+    _echo("main line: " + " ".join(report.main_line_san), config, redact)
+    _echo(f"coverage: min={report.min_coverage} avg={report.avg_coverage}", config, redact)
+    for entry in report.deep_validation:
+        _echo(
+            f"  deep {'OK' if entry.ok else 'FAIL'} {entry.main_move_san}: "
+            f"loss={entry.loss_cp}cp best={entry.deep_best_san}",
+            config,
+            redact,
+        )
+    for note in report.notes:
+        _echo(f"  note: {note}", config, redact)
+
+
+@repertoire_app.command("validate")
+def repertoire_validate(
+    ctx: typer.Context,
+    name: str = typer.Option("default", "--name", help="Repertoire name."),
+    json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
+    no_redact: bool = typer.Option(False, "--no-redact", help="Do not mask sensitive values."),
+) -> None:
+    """Validate a stored repertoire: legality, budget, coverage, eval tolerance."""
+    from .repertoire import validate_repertoire
+
+    config, _ = _load(ctx)
+    redact = not no_redact
+    try:
+        report = validate_repertoire(config, db_path_for(_data_dir(config)), name)
+    except ValueError as exc:
+        _echo(f"error: {exc}", config, redact)
+        raise typer.Exit(code=2) from None
+
+    if json_output:
+        _emit(report, config, True, redact)
+    else:
+        _echo(
+            f"validate {report.repertoire_name!r} — ok={report.ok} · "
+            f"positions={report.positions_checked} moves={report.moves_checked} · "
+            f"budget_ok={report.budget_ok} coverage_ok={report.coverage_ok} "
+            f"eval_ok={report.eval_ok} min_coverage={report.min_coverage}",
+            config,
+            redact,
+        )
+        for issue in report.issues:
+            _echo(f"  [{issue.kind}] {issue.detail}", config, redact)
+    if not report.ok:
+        raise typer.Exit(code=1)
+
+
+@repertoire_app.command("export")
+def repertoire_export(
+    ctx: typer.Context,
+    name: str = typer.Option("default", "--name", help="Repertoire name."),
+    out: Path = typer.Option(
+        Path("data/repertoires/repertoire.pgn"), "--out", help="Output PGN path."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
+    no_redact: bool = typer.Option(False, "--no-redact", help="Do not mask sensitive values."),
+) -> None:
+    """Export a stored repertoire as PGN (ChessTempo/Chessbook compatible)."""
+    from .repertoire import export_pgn, load_repertoire_report
+
+    config, _ = _load(ctx)
+    redact = not no_redact
+    db_path = db_path_for(_data_dir(config))
+    try:
+        report = load_repertoire_report(db_path, name)
+        path = export_pgn(report, out)
+    except (ValueError, OSError) as exc:
+        _echo(f"error: {exc}", config, redact)
+        raise typer.Exit(code=2) from None
+
+    if json_output:
+        _emit(
+            {
+                "out": str(path),
+                "repertoire": name,
+                "positions": report.total_positions,
+                "main_line_san": report.main_line_san,
+            },
+            config,
+            True,
+            redact,
+        )
+        return
+    _echo(
+        f"exported {report.total_positions} positions to {path} "
+        f"(main line: {' '.join(report.main_line_san)})",
+        config,
+        redact,
+    )
+
+
+@repertoire_app.command("show")
+def repertoire_show(
+    ctx: typer.Context,
+    name: str = typer.Option("default", "--name", help="Repertoire name."),
+    json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
+    no_redact: bool = typer.Option(False, "--no-redact", help="Do not mask sensitive values."),
+) -> None:
+    """Show the most recent stored repertoire with this name."""
+    from .repertoire import load_repertoire_report
+
+    config, _ = _load(ctx)
+    redact = not no_redact
+    try:
+        report = load_repertoire_report(db_path_for(_data_dir(config)), name)
+    except ValueError as exc:
+        _echo(f"error: {exc}", config, redact)
+        raise typer.Exit(code=2) from None
+
+    if json_output:
+        _emit(report, config, True, redact)
+        return
+    _echo(
+        f"repertoire {report.name!r} — {report.total_positions} positions · root={report.root_fen}",
+        config,
+        redact,
+    )
+    _echo("main line: " + " ".join(report.main_line_san), config, redact)
+    for node in report.nodes:
+        if node.side_to_move == "white" and node.main_move is not None:
+            _echo(
+                f"  ply {node.ply:<3} WHITE main={node.main_move.san:<8} "
+                f"eval={node.main_move.eval_cp}cp alts="
+                f"{','.join(a.san for a in node.alternatives)}",
+                config,
+                redact,
+            )
+        elif node.side_to_move == "black" and node.replies:
+            replies = ", ".join(f"{r.san}(p={r.probability})" for r in node.replies)
+            _echo(
+                f"  ply {node.ply:<3} BLACK replies: {replies} coverage={node.coverage}",
+                config,
+                redact,
+            )

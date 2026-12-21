@@ -1,0 +1,104 @@
+{
+  "$defs": {
+    "ValidationIssue": {
+      "properties": {
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        },
+        "position_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Position Key"
+        }
+      },
+      "required": [
+        "kind",
+        "detail"
+      ],
+      "title": "ValidationIssue",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "const": "1.3.0",
+      "type": "string"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    },
+    "repertoire_name": {
+      "title": "Repertoire Name",
+      "type": "string"
+    },
+    "ok": {
+      "title": "Ok",
+      "type": "boolean"
+    },
+    "positions_checked": {
+      "default": 0,
+      "title": "Positions Checked",
+      "type": "integer"
+    },
+    "moves_checked": {
+      "default": 0,
+      "title": "Moves Checked",
+      "type": "integer"
+    },
+    "budget_ok": {
+      "default": true,
+      "title": "Budget Ok",
+      "type": "boolean"
+    },
+    "coverage_ok": {
+      "default": true,
+      "title": "Coverage Ok",
+      "type": "boolean"
+    },
+    "eval_ok": {
+      "default": true,
+      "title": "Eval Ok",
+      "type": "boolean"
+    },
+    "min_coverage": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Min Coverage"
+    },
+    "issues": {
+      "items": {
+        "$ref": "#/$defs/ValidationIssue"
+      },
+      "title": "Issues",
+      "type": "array"
+    }
+  },
+  "required": [
+    "generated_at",
+    "repertoire_name",
+    "ok"
+  ],
+  "title": "RepertoireValidationReport",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

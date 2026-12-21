@@ -8,8 +8,8 @@ output. They are generated from the Pydantic models in
 uv run python scripts/export_schemas.py
 ```
 
-A test (`tests/test_schemas.py`) fails if the committed files drift from
-the models.
+A test (`tests/e2e/test_schemas_e2e.py`) fails if the committed files drift
+from the models.
 
 ## Versioning policy
 
@@ -33,3 +33,5 @@ shape changes:
 | `benchmark-report.schema.json` | `chesscoach engine benchmark --json` |
 | `maia-prediction.schema.json` | `chesscoach position predict --json` |
 | `opponent-reply-report.schema.json` | `chesscoach opponent --json` |
+| `repertoire-report.schema.json` | `chesscoach repertoire generate --json` / `show --json` |
+| `repertoire-validation-report.schema.json` | `chesscoach repertoire validate --json` |

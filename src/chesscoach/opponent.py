@@ -36,7 +36,7 @@ from .maia.client import MaiaEngine, MaiaUnavailableError
 from .schemas import MaiaCandidate, OpponentReply, OpponentReplyReport
 
 
-def _position_key(board: chess.Board) -> str:
+def position_key(board: chess.Board) -> str:
     """Position identity ignoring move counters (first 4 FEN fields)."""
     return " ".join(board.fen().split()[:4])
 
@@ -71,7 +71,7 @@ def historical_replies(
         for ply, move in enumerate(game.mainline_moves(), start=1):
             if ply > ply_limit:
                 break
-            if _position_key(board) == target_key:
+            if position_key(board) == target_key:
                 mover = "white" if board.turn == chess.WHITE else "black"
                 # Result from the mover's perspective.
                 result = game.headers.get("Result", "*")
@@ -94,7 +94,7 @@ def historical_replies(
     return counts
 
 
-def _maia_rank_scores(candidates: list[MaiaCandidate]) -> dict[str, float]:
+def maia_rank_scores(candidates: list[MaiaCandidate]) -> dict[str, float]:
     """Rank-decay heuristic over Maia candidates (sums to 1 over candidates).
 
     Absolute policy probabilities are not exposed by the maia3 UCI interface
@@ -144,7 +144,7 @@ def estimate_replies(
             notes.append(f"maia3 unavailable: {exc}")
 
         # -- Personal history (own opponents' reactions) -------------------------
-        target_key = _position_key(board)
+        target_key = position_key(board)
         history = historical_replies(
             conn,
             target_key,
@@ -186,7 +186,7 @@ def estimate_replies(
             else {}
         )
 
-        maia_scores = _maia_rank_scores(maia_candidates)
+        maia_scores = maia_rank_scores(maia_candidates)
         history_total = sum(e["count"] for e in history.values()) or 1
 
         for reply in replies.values():

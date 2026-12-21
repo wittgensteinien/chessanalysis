@@ -56,6 +56,15 @@ uv run chesscoach weaknesses --json                 # recurring weakness report
 # Human move prediction & opponent replies
 uv run chesscoach position predict --fen "<FEN>" --elo 1500 --json   # Maia-3
 uv run chesscoach opponent --fen "<FEN>" --elo 1500 --json           # maia + own history
+
+# Repertoire generation
+# Example repertoires below: the easy Scotch (White) and the easy Scandinavian
+# (Black), two public courses by Blitzstream.
+uv run chesscoach repertoire generate --name scotch --budget 50 --json
+uv run chesscoach repertoire generate --root-fen "<FEN>" --budget 30 --depth 16
+uv run chesscoach repertoire validate --name scotch --json
+uv run chesscoach repertoire export --name scotch --out data/repertoires/scotch.pgn
+uv run chesscoach repertoire show --name scotch --json
 ```
 
 ### Maia-3 setup (optional)
@@ -134,6 +143,30 @@ or configuration error.
   (`encounter_probability`, weights in `[opponent]`, defaults favor
   history) clearly labeled as prioritization heuristic, not a validated
   probability model.
+- **Repertoire optimization** (`chesscoach.repertoire`):
+  best-first expansion of a position graph from a root FEN under a
+  configurable **learning budget** (maximum unique positions, 4-field FEN
+  transposition-deduplicated). White nodes: candidates = Stockfish MultiPV
+  lines within `max_eval_loss_cp` of the best line ∪ historically played
+  moves (explicitly analysed when outside MultiPV), scored with a
+  transparent configurable formula (evaluation + smoothed personal win
+  rate + familiarity − complexity, weights in `[repertoire]`); the best
+  becomes the main move, the rest are recorded as alternatives — so a
+  nearly equivalent but familiar/simpler move can beat the engine's top
+  choice. Black nodes: replies = Maia-3 rank-decay + personal history
+  blend (same heuristic as `chesscoach opponent`), covered up to
+  `min_opponent_coverage` within `max_replies_per_node`; uncovered replies
+  are recorded with their probabilities. Expansion uses the cheaper
+  `expansion_tier`; the main line is re-checked at `validation_tier`
+  (deep) when `validate_mainline_deep` is on. `repertoire validate`
+  replays every stored move with python-chess (legality authoritative) and
+  checks budget, coverage and eval tolerance **without new engine calls**;
+  `repertoire export` writes a standards-compliant PGN (main line +
+  variations, structured-data comments only — no fabricated strategy
+  text, generic headers) suitable for ChessTempo/Chessbook, and re-parses
+  it as a sanity check. Objective evaluation, human prediction, empirical
+  outcomes and personal performance remain separate fields throughout; no
+  Elo-improvement claims are made.
 
 ## Data and privacy model
 
@@ -171,21 +204,28 @@ uv run python scripts/export_schemas.py       # regenerate JSON Schemas
 ```
 src/chesscoach/
 ├── cli.py            # Typer CLI: doctor, sync, stats, analyze, weaknesses,
-│                     #   position analyze, engine benchmark, privacy-check, config
+│                     #   position analyze/predict, opponent, engine benchmark,
+│                     #   repertoire generate/validate/export/show, privacy-check
 ├── config.py         # Pydantic config, TOML loading, redaction
-├── db.py             # SQLite schema (games, sync_state, analysis cache) + sessions
+├── db.py             # SQLite schema (games, sync_state, caches, repertoires)
 ├── models.py         # internal domain models
 ├── schemas.py        # versioned JSON output models
 ├── schema_export.py  # JSON Schema generation
 ├── stats.py          # descriptive statistics
 ├── weaknesses.py     # recurring weakness aggregation
-├── opponent.py       # opponent reply estimation: explorer + maia + history
+├── opponent.py       # opponent reply estimation: maia + history
 ├── privacy.py        # privacy audit
 ├── engine/
 │   ├── stockfish.py  # UCI wrapper: tiers, White-POV scores, mate separate, cache
 │   └── analyzer.py    # move assessment, tier escalation, incremental pipeline, benchmark
 ├── maia/
 │   └── client.py     # Maia-3 UCI subprocess: human move prediction, WDL, cache
+├── repertoire/       # Repertoire optimization
+│   ├── history.py    # one-pass own/opponent move stats per position
+│   ├── scoring.py    # transparent candidate-move scoring formula
+│   ├── generate.py   # best-first budget-constrained tree optimizer
+│   ├── validate.py   # legality/budget/coverage/eval checks (no engine calls)
+│   └── export.py     # PGN export via python-chess (+ re-parse sanity check)
 └── chesscom/
     ├── client.py     # Published Data API client (throttle, retries)
     └── ingest.py     # archives -> SQLite (dedup, incremental, filters)

@@ -16,6 +16,8 @@ from .schemas import (
     OpponentReplyReport,
     PositionAnalysis,
     PrivacyReport,
+    RepertoireReport,
+    RepertoireValidationReport,
     StatsReport,
     SyncReport,
     WeaknessReport,
@@ -32,6 +34,8 @@ MODELS: dict[str, type[BaseModel]] = {
     "benchmark-report": BenchmarkReport,
     "maia-prediction": MaiaPrediction,
     "opponent-reply-report": OpponentReplyReport,
+    "repertoire-report": RepertoireReport,
+    "repertoire-validation-report": RepertoireValidationReport,
 }
 
 

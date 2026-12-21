@@ -84,3 +84,27 @@ min_opponent_coverage = 0.8
 max_eval_loss_cp = 50
 target_rating = 1500
 target_time_control = "rapid"
+# Scoring weights (transparent formula, see src/chesscoach/repertoire/scoring.py):
+# score = w_eval*eval_score + w_history*smoothed_win_rate
+#       + w_familiarity*log1p(times_played) - w_complexity*complexity
+weight_eval = 1.0
+weight_history = 1.0
+weight_familiarity = 0.5
+weight_complexity = 0.3
+# History filters for the optimization (own games).
+history_time_class = ""   # "" = use target_time_control
+history_eco = ""          # "" = all ECO codes; e.g. "C45" for the Scotch Game
+history_min_opponent_rating = 0
+history_max_opponent_rating = 9999
+history_scan_games = 500
+history_ply_limit = 20
+# Engine tiers: expansion is cheaper, the mainline gets deep validation.
+expansion_tier = "standard"
+validation_tier = "deep"
+validate_mainline_deep = true
+# Black reply coverage at each node.
+max_replies_per_node = 4
+min_reply_probability = 0.02
+# Default root position for `repertoire generate` (empty = pass --root-fen).
+# Example (position after 1.e4 e5): see README.
+root_fen = ""

@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -113,6 +113,19 @@ CREATE TABLE IF NOT EXISTS maia_cache (
     payload TEXT NOT NULL,              -- JSON MaiaPrediction
     created_at TEXT NOT NULL
 );
+
+-- generated repertoires (full tree as JSON payload).
+CREATE TABLE IF NOT EXISTS repertoires (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    root_fen TEXT NOT NULL,
+    budget_positions INTEGER NOT NULL,
+    max_depth_plies INTEGER NOT NULL,
+    payload TEXT NOT NULL,              -- JSON RepertoireReport
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_repertoires_name ON repertoires (name, created_at);
 """
 
 

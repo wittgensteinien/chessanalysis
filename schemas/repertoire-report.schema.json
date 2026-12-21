@@ -1,0 +1,359 @@
+{
+  "$defs": {
+    "DeepValidationEntry": {
+      "description": "Deep-tier re-check of one mainline White decision.",
+      "properties": {
+        "position_key": {
+          "title": "Position Key",
+          "type": "string"
+        },
+        "fen": {
+          "title": "Fen",
+          "type": "string"
+        },
+        "main_move_san": {
+          "title": "Main Move San",
+          "type": "string"
+        },
+        "deep_best_san": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Deep Best San"
+        },
+        "eval_cp": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Eval Cp"
+        },
+        "eval_mate": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Eval Mate"
+        },
+        "loss_cp": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Loss Cp"
+        },
+        "ok": {
+          "default": true,
+          "title": "Ok",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "position_key",
+        "fen",
+        "main_move_san"
+      ],
+      "title": "DeepValidationEntry",
+      "type": "object"
+    },
+    "RepertoireMove": {
+      "properties": {
+        "uci": {
+          "title": "Uci",
+          "type": "string"
+        },
+        "san": {
+          "title": "San",
+          "type": "string"
+        },
+        "probability": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Probability"
+        },
+        "eval_cp": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Eval Cp"
+        },
+        "eval_mate": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Eval Mate"
+        },
+        "source": {
+          "default": "",
+          "title": "Source",
+          "type": "string"
+        },
+        "hist_count": {
+          "default": 0,
+          "title": "Hist Count",
+          "type": "integer"
+        },
+        "hist_win_rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hist Win Rate"
+        }
+      },
+      "required": [
+        "uci",
+        "san"
+      ],
+      "title": "RepertoireMove",
+      "type": "object"
+    },
+    "RepertoireNode": {
+      "properties": {
+        "position_key": {
+          "title": "Position Key",
+          "type": "string"
+        },
+        "fen": {
+          "title": "Fen",
+          "type": "string"
+        },
+        "ply": {
+          "title": "Ply",
+          "type": "integer"
+        },
+        "side_to_move": {
+          "title": "Side To Move",
+          "type": "string"
+        },
+        "priority": {
+          "title": "Priority",
+          "type": "number"
+        },
+        "expanded": {
+          "default": false,
+          "title": "Expanded",
+          "type": "boolean"
+        },
+        "budget_limited": {
+          "default": false,
+          "title": "Budget Limited",
+          "type": "boolean"
+        },
+        "main_move": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepertoireMove"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "alternatives": {
+          "items": {
+            "$ref": "#/$defs/RepertoireMove"
+          },
+          "title": "Alternatives",
+          "type": "array"
+        },
+        "replies": {
+          "items": {
+            "$ref": "#/$defs/RepertoireMove"
+          },
+          "title": "Replies",
+          "type": "array"
+        },
+        "uncovered_replies": {
+          "items": {
+            "$ref": "#/$defs/RepertoireMove"
+          },
+          "title": "Uncovered Replies",
+          "type": "array"
+        },
+        "coverage": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Coverage"
+        },
+        "children": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Children",
+          "type": "array"
+        }
+      },
+      "required": [
+        "position_key",
+        "fen",
+        "ply",
+        "side_to_move",
+        "priority"
+      ],
+      "title": "RepertoireNode",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "const": "1.3.0",
+      "type": "string"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "root_fen": {
+      "title": "Root Fen",
+      "type": "string"
+    },
+    "budget_positions": {
+      "title": "Budget Positions",
+      "type": "integer"
+    },
+    "max_depth_plies": {
+      "title": "Max Depth Plies",
+      "type": "integer"
+    },
+    "nodes": {
+      "items": {
+        "$ref": "#/$defs/RepertoireNode"
+      },
+      "title": "Nodes",
+      "type": "array"
+    },
+    "total_positions": {
+      "default": 0,
+      "title": "Total Positions",
+      "type": "integer"
+    },
+    "main_line_san": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Main Line San",
+      "type": "array"
+    },
+    "min_coverage": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Min Coverage"
+    },
+    "avg_coverage": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Avg Coverage"
+    },
+    "engine": {
+      "default": "",
+      "title": "Engine",
+      "type": "string"
+    },
+    "maia_elo": {
+      "default": 0,
+      "title": "Maia Elo",
+      "type": "integer"
+    },
+    "expansion_tier": {
+      "default": "",
+      "title": "Expansion Tier",
+      "type": "string"
+    },
+    "deep_validation": {
+      "items": {
+        "$ref": "#/$defs/DeepValidationEntry"
+      },
+      "title": "Deep Validation",
+      "type": "array"
+    },
+    "notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Notes",
+      "type": "array"
+    }
+  },
+  "required": [
+    "generated_at",
+    "name",
+    "root_fen",
+    "budget_positions",
+    "max_depth_plies"
+  ],
+  "title": "RepertoireReport",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

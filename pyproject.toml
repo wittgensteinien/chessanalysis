@@ -38,9 +38,13 @@ markers = [
     "integration: hits external services (network, real engine); opt-in only",
     "e2e: end-to-end CLI tests via subprocess",
 ]
-# Offline E2E tests run by default; live integration tests are opt-in:
+# Offline E2E tests run by default; live integration tests are opt-in via
+# their module-level skipif guards on CHESSCOACH_RUN_INTEGRATION (they show
+# as skipped, never run, unless the variable is set):
 #   CHESSCOACH_RUN_INTEGRATION=1 uv run pytest -m integration
-addopts = "-m 'not integration' -v"
+# Note: no default `-m 'not integration'` here — a default marker expression
+# would override the CLI `-m integration` and silently deselect live tests.
+addopts = "-v"
 
 [tool.mypy]
 python_version = "3.12"
