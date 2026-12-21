@@ -1,0 +1,191 @@
+{
+  "$defs": {
+    "MaiaCandidate": {
+      "properties": {
+        "rank": {
+          "title": "Rank",
+          "type": "integer"
+        },
+        "move_uci": {
+          "title": "Move Uci",
+          "type": "string"
+        },
+        "move_san": {
+          "title": "Move San",
+          "type": "string"
+        },
+        "wdl": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Wdl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "maia_score": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Maia Score"
+        }
+      },
+      "required": [
+        "rank",
+        "move_uci",
+        "move_san"
+      ],
+      "title": "MaiaCandidate",
+      "type": "object"
+    },
+    "OpponentReply": {
+      "properties": {
+        "uci": {
+          "title": "Uci",
+          "type": "string"
+        },
+        "san": {
+          "title": "San",
+          "type": "string"
+        },
+        "maia": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MaiaCandidate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "history_count": {
+          "default": 0,
+          "title": "History Count",
+          "type": "integer"
+        },
+        "history_results": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "History Results",
+          "type": "object"
+        },
+        "encounter_probability": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Encounter Probability"
+        }
+      },
+      "required": [
+        "uci",
+        "san"
+      ],
+      "title": "OpponentReply",
+      "type": "object"
+    },
+    "Wdl": {
+      "description": "Win/draw/loss in permille — Maia value-head human outcome prediction.\n\nPerspective is the SIDE TO MOVE (UCI convention, raw engine output).\nNOT an objective engine evaluation: these are predicted human game\noutcomes for the candidate line.",
+      "properties": {
+        "win": {
+          "title": "Win",
+          "type": "integer"
+        },
+        "draw": {
+          "title": "Draw",
+          "type": "integer"
+        },
+        "loss": {
+          "title": "Loss",
+          "type": "integer"
+        },
+        "perspective": {
+          "default": "side_to_move",
+          "title": "Perspective",
+          "type": "string"
+        }
+      },
+      "required": [
+        "win",
+        "draw",
+        "loss"
+      ],
+      "title": "Wdl",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "const": "1.2.0",
+      "type": "string"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    },
+    "fen": {
+      "title": "Fen",
+      "type": "string"
+    },
+    "side_to_move": {
+      "title": "Side To Move",
+      "type": "string"
+    },
+    "elo": {
+      "title": "Elo",
+      "type": "integer"
+    },
+    "sources": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Sources",
+      "type": "array"
+    },
+    "weights": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "title": "Weights",
+      "type": "object"
+    },
+    "replies": {
+      "items": {
+        "$ref": "#/$defs/OpponentReply"
+      },
+      "title": "Replies",
+      "type": "array"
+    },
+    "notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Notes",
+      "type": "array"
+    }
+  },
+  "required": [
+    "generated_at",
+    "fen",
+    "side_to_move",
+    "elo"
+  ],
+  "title": "OpponentReplyReport",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

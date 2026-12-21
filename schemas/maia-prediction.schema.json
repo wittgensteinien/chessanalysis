@@ -1,0 +1,171 @@
+{
+  "$defs": {
+    "MaiaCandidate": {
+      "properties": {
+        "rank": {
+          "title": "Rank",
+          "type": "integer"
+        },
+        "move_uci": {
+          "title": "Move Uci",
+          "type": "string"
+        },
+        "move_san": {
+          "title": "Move San",
+          "type": "string"
+        },
+        "wdl": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Wdl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "maia_score": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Maia Score"
+        }
+      },
+      "required": [
+        "rank",
+        "move_uci",
+        "move_san"
+      ],
+      "title": "MaiaCandidate",
+      "type": "object"
+    },
+    "Wdl": {
+      "description": "Win/draw/loss in permille — Maia value-head human outcome prediction.\n\nPerspective is the SIDE TO MOVE (UCI convention, raw engine output).\nNOT an objective engine evaluation: these are predicted human game\noutcomes for the candidate line.",
+      "properties": {
+        "win": {
+          "title": "Win",
+          "type": "integer"
+        },
+        "draw": {
+          "title": "Draw",
+          "type": "integer"
+        },
+        "loss": {
+          "title": "Loss",
+          "type": "integer"
+        },
+        "perspective": {
+          "default": "side_to_move",
+          "title": "Perspective",
+          "type": "string"
+        }
+      },
+      "required": [
+        "win",
+        "draw",
+        "loss"
+      ],
+      "title": "Wdl",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "const": "1.2.0",
+      "type": "string"
+    },
+    "fen": {
+      "title": "Fen",
+      "type": "string"
+    },
+    "elo": {
+      "title": "Elo",
+      "type": "integer"
+    },
+    "opponent_elo": {
+      "title": "Opponent Elo",
+      "type": "integer"
+    },
+    "model": {
+      "title": "Model",
+      "type": "string"
+    },
+    "device": {
+      "title": "Device",
+      "type": "string"
+    },
+    "engine": {
+      "title": "Engine",
+      "type": "string"
+    },
+    "candidates": {
+      "items": {
+        "$ref": "#/$defs/MaiaCandidate"
+      },
+      "title": "Candidates",
+      "type": "array"
+    },
+    "best_move_uci": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Best Move Uci"
+    },
+    "best_move_san": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Best Move San"
+    },
+    "history_plies": {
+      "default": 0,
+      "title": "History Plies",
+      "type": "integer"
+    },
+    "note": {
+      "default": "Human move prediction (Maia-3 policy/value heads), side-to-move perspective. Candidates are ordered by policy probability; absolute probabilities are not exposed by the UCI interface in this release. WDL = predicted human game outcome (permille, side to move); maia_score = win−loss difference, NOT centipawns. Never mix with Stockfish evaluations.",
+      "title": "Note",
+      "type": "string"
+    },
+    "analysed_at": {
+      "title": "Analysed At",
+      "type": "string"
+    },
+    "cache_hit": {
+      "default": false,
+      "title": "Cache Hit",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "fen",
+    "elo",
+    "opponent_elo",
+    "model",
+    "device",
+    "engine",
+    "analysed_at"
+  ],
+  "title": "MaiaPrediction",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

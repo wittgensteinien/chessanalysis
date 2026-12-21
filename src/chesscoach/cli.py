@@ -55,6 +55,12 @@ def main(
         None, "--config", help="Path to the local config file (default: ./config.local.toml)."
     ),
 ) -> None:
+    # Engine subprocess stderr (checkpoint loading, HF notices) is echoed by
+    # python-chess at WARNING level — suppress it for clean CLI output.
+    # Real failures still surface as EngineError exceptions.
+    import logging
+
+    logging.getLogger("chess.engine").setLevel(logging.ERROR)
     ctx.obj = {"config_path": config}
 
 
@@ -200,11 +206,16 @@ def doctor(
             f"not found at {stockfish}",
         )
 
-    # Maia
-    if config.maia.model_path and Path(config.maia.model_path).exists():
-        add("maia", "ok", "model present")
+    # Maia-3
+    maia_uci = Path(config.maia.uci_path)
+    if maia_uci.exists():
+        add("maia", "ok", f"{config.maia.model} via {config.maia.uci_path} ({config.maia.device})")
     else:
-        add")
+        add(
+            "maia",
+            "warn",
+            f"maia3-uci not found at {config.maia.uci_path}",
+        )
 
     # Network
     if offline:
@@ -741,3 +752,121 @@ def engine_benchmark(
             config,
             redact,
         )
+
+
+# ---------------------------------------------------------------------------
+# position predict — Maia-3 human move prediction
+# ---------------------------------------------------------------------------
+
+
+@position_app.command("predict")
+def position_predict(
+    ctx: typer.Context,
+    fen: str = typer.Option(..., "--fen", help="Position in FEN notation."),
+    elo: int | None = typer.Option(None, "--elo", help="Side-to-move Elo (SelfElo)."),
+    opponent_elo: int | None = typer.Option(None, "--opponent-elo", help="OppoElo."),
+    multipv: int | None = typer.Option(None, "--multipv", help="Candidate moves (1-20)."),
+    json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
+    no_redact: bool = typer.Option(False, "--no-redact", help="Do not mask sensitive values."),
+) -> None:
+    """Predict likely HUMAN moves with Maia-3 (not an evaluation engine)."""
+    import chess
+
+    from .maia.client import MaiaEngine, MaiaUnavailableError
+
+    config, _ = _load(ctx)
+    redact = not no_redact
+    try:
+        board = chess.Board(fen)
+    except ValueError as exc:
+        raise typer.BadParameter(f"invalid FEN: {exc}") from None
+
+    maia_config = config.maia.model_copy(
+        update={
+            "elo": elo if elo is not None else config.maia.elo,
+            "opponent_elo": opponent_elo,
+            "multipv": multipv if multipv is not None else config.maia.multipv,
+        }
+    )
+    with session(db_path_for(_data_dir(config))) as conn:
+        try:
+            with MaiaEngine(maia_config, conn) as maia:
+                prediction = maia.predict(board)
+        except MaiaUnavailableError as exc:
+            _echo(f"error: {exc}", config, redact)
+            raise typer.Exit(code=2) from None
+
+    if json_output:
+        _emit(prediction, config, True, redact)
+        return
+    _echo(
+        f"maia predict — {prediction.model} elo={prediction.elo} "
+        f"device={prediction.device} ({'cache hit' if prediction.cache_hit else 'fresh'})",
+        config,
+        redact,
+    )
+    _echo("human move prediction — NOT an objective evaluation", config, redact)
+    for candidate in prediction.candidates:
+        wdl = candidate.wdl
+        wdl_str = f"wdl {wdl.win}/{wdl.draw}/{wdl.loss}‰" if wdl is not None else "wdl n/a"
+        _echo(
+            f"  {candidate.rank}. {candidate.move_san:<8} {wdl_str:<24} "
+            f"maia_score={candidate.maia_score}",
+            config,
+            redact,
+        )
+
+
+# ---------------------------------------------------------------------------
+# opponent replies — combined estimation
+# ---------------------------------------------------------------------------
+
+
+@app.command()
+def opponent(
+    ctx: typer.Context,
+    json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
+    fen: str = typer.Option(..., "--fen", help="Position in FEN notation."),
+    elo: int | None = typer.Option(None, "--elo", help="Side-to-move Elo for Maia."),
+    multipv: int | None = typer.Option(None, "--multipv", help="Maia candidate moves."),
+    no_redact: bool = typer.Option(False, "--no-redact", help="Do not mask sensitive values."),
+) -> None:
+    """Estimate likely replies: Maia-3 + personal history (components separate)."""
+    import chess
+
+    from .opponent import estimate_replies
+
+    config, _ = _load(ctx)
+    redact = not no_redact
+    try:
+        board = chess.Board(fen)
+    except ValueError as exc:
+        raise typer.BadParameter(f"invalid FEN: {exc}") from None
+
+    report = estimate_replies(
+        config,
+        db_path_for(_data_dir(config)),
+        board,
+        elo=elo,
+        multipv=multipv,
+    )
+
+    if json_output:
+        _emit(report, config, True, redact)
+        return
+    _echo(
+        f"opponent replies — side to move: {report.side_to_move} · sources: "
+        f"{', '.join(report.sources) or 'none'}",
+        config,
+        redact,
+    )
+    for note in report.notes:
+        _echo(f"  note: {note}", config, redact)
+    for reply in report.replies:
+        parts = [f"  {reply.san:<8}"]
+        if reply.maia is not None:
+            parts.append(f"maia_rank={reply.maia.rank}")
+        if reply.history_count:
+            parts.append(f"history={reply.history_count}")
+        parts.append(f"p={reply.encounter_probability}")
+        _echo(" ".join(parts), config, redact)

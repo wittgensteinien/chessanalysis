@@ -52,7 +52,26 @@ uv run chesscoach position analyze --fen "<FEN>" --tier standard --json
 uv run chesscoach analyze --limit 10 --ply-limit 20 --tier auto
 uv run chesscoach analyze --tier screening --json   # cheap full pass
 uv run chesscoach weaknesses --json                 # recurring weakness report
+
+# Human move prediction & opponent replies
+uv run chesscoach position predict --fen "<FEN>" --elo 1500 --json   # Maia-3
+uv run chesscoach opponent --fen "<FEN>" --elo 1500 --json           # maia + own history
 ```
+
+### Maia-3 setup (optional)
+
+```sh
+# Maia-3 in a dedicated venv (torch stays out of the core project):
+uv venv data/maia3/venv --python 3.12
+uv pip install --python data/maia3/venv/bin/python "git+https://github.com/CSSLab/maia3.git"
+HF_HOME="$PWD/data/maia3/hf" data/maia3/venv/bin/maia3-cache --model maia3-79m
+```
+
+All of `data/` (venv, checkpoints, caches) is git-ignored. Maia-3 code is
+AGPL-3.0 (CSSLab/maia3); model weights are governed by their HuggingFace
+model card — we invoke the engine as an external subprocess and never
+redistribute weights. Run commands from the repo root (relative paths in
+config resolve from the current directory).
 
 All commands support `--json` with a `schema_version` field; JSON output is
 **redacted by default** (values from `config.local.toml` and local machine
@@ -99,6 +118,22 @@ or configuration error.
   always shown), loss distribution by game phase, top individual losses
   with played move vs engine best move. Engine loss, empirical outcomes
   and (future) human probabilities are kept strictly separate.
+- **Maia-3** (`chesscoach.maia`): human move prediction via
+  the official `maia3-uci` engine (79M model on CPU, dedicated venv).
+  Candidates ordered by policy probability with value-head WDL (predicted
+  human game outcome, side-to-move perspective) — explicitly NOT an
+  objective evaluation and never mixed with Stockfish scores. Absolute
+  policy probabilities are not exposed by the UCI interface in this
+  release (verified against the source); the ranking is. Cached by
+  FEN+model+Elo+history digest; move history is preserved for inference
+  (`--use-uci-history`).
+- **Opponent replies** (`chesscoach.opponent`): combines
+  Maia-3 candidates and personal history (moves played at the position in
+  your own games — the reactions of your own opponents) — components
+  always separate, plus a transparent configurable heuristic blend
+  (`encounter_probability`, weights in `[opponent]`, defaults favor
+  history) clearly labeled as prioritization heuristic, not a validated
+  probability model.
 
 ## Data and privacy model
 
@@ -144,10 +179,13 @@ src/chesscoach/
 ├── schema_export.py  # JSON Schema generation
 ├── stats.py          # descriptive statistics
 ├── weaknesses.py     # recurring weakness aggregation
+├── opponent.py       # opponent reply estimation: explorer + maia + history
 ├── privacy.py        # privacy audit
 ├── engine/
 │   ├── stockfish.py  # UCI wrapper: tiers, White-POV scores, mate separate, cache
 │   └── analyzer.py    # move assessment, tier escalation, incremental pipeline, benchmark
+├── maia/
+│   └── client.py     # Maia-3 UCI subprocess: human move prediction, WDL, cache
 └── chesscom/
     ├── client.py     # Published Data API client (throttle, retries)
     └── ingest.py     # archives -> SQLite (dedup, incremental, filters)

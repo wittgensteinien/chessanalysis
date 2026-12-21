@@ -12,6 +12,8 @@ from .schemas import (
     AnalyzeReport,
     BenchmarkReport,
     DoctorReport,
+    MaiaPrediction,
+    OpponentReplyReport,
     PositionAnalysis,
     PrivacyReport,
     StatsReport,
@@ -28,6 +30,8 @@ MODELS: dict[str, type[BaseModel]] = {
     "analyze-report": AnalyzeReport,
     "weakness-report": WeaknessReport,
     "benchmark-report": BenchmarkReport,
+    "maia-prediction": MaiaPrediction,
+    "opponent-reply-report": OpponentReplyReport,
 }
 
 

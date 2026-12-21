@@ -31,8 +31,8 @@ class PlayerConfig(BaseModel):
     """Personal identifiers — sensitive, local only."""
 
     chesscom_username: str = ""
-    lichess_username: str = ""
-    rating: int | None = None
+    lichess_username: str = ""  # kept for future use; no Lichess integration yet
+    rating: int | None = None  # Chess.com scale
     preferred_openings: list[str] = Field(default_factory=list)
     preferred_style: str = ""
 
@@ -48,12 +48,6 @@ class ChesscomApiConfig(BaseModel):
     request_delay_seconds: float = 1.0
     max_retries: int = 4
     timeout_seconds: float = 30.0
-
-
-class LichessApiConfig(BaseModel):
-    # Lichess Opening Explorer requires an OAuth token.
-    token: str = ""
-    request_delay_seconds: float = 1.0
 
 
 class EngineConfig(BaseModel):
@@ -81,10 +75,39 @@ class EngineConfig(BaseModel):
 
 
 class MaiaConfig(BaseModel):
-    """Maia-3 human move prediction. Not an eval engine."""
+    """Maia-3 human move prediction. NOT an evaluation engine.
 
-    model_path: str = ""
-    elo: int = 1500
+    Runs the official maia3-uci engine (CSSLab/maia3, AGPL-3.0) as an external
+    subprocess from a dedicated venv, so torch never enters the core project.
+    Weights are downloaded from HuggingFace (UofTCSSLab/Maia3-*) into the
+    git-ignored cache dir on first use.
+    """
+
+    uci_path: str = "data/maia3/venv/bin/maia3-uci"  # executable (dedicated venv)
+    model: str = "79m"  # built-in alias: 5m | 23m | 79m (79m = best accuracy)
+    checkpoint_path: str = ""  # optional local .pt override (keeps built-in alias config)
+    cache_dir: str = "data/maia3/hf"  # HF checkpoint cache (git-ignored)
+    device: str = "cpu"  # cpu | mps | cuda
+    elo: int = 1500  # side-to-move Elo (UCI SelfElo)
+    opponent_elo: int | None = None  # UCI OppoElo; defaults to elo
+    multipv: int = 5  # candidate human moves (UCI MultiPV, max 20)
+    use_history: bool = True  # --use-uci-history: rebuild history from moves
+    temperature: float = 0.0  # 0 = argmax bestmove (deterministic)
+
+
+class OpponentConfig(BaseModel):
+    """Opponent reply estimation blend weights.
+
+    Heuristic prioritization only — components stay separate in the output;
+    the blend is a transparent, configurable weighted sum, not a validated
+    probability model. Defaults favor personal history (the reactions of the
+    player's own opponents), per user preference.
+    """
+
+    weight_maia: float = 0.4
+    weight_history: float = 0.6
+    history_scan_games: int = 200  # most recent games scanned for positions
+    history_ply_limit: int = 20  # opening phase depth scanned per game
 
 
 class RepertoireConfig(BaseModel):
@@ -102,9 +125,9 @@ class AppConfig(BaseModel):
     player: PlayerConfig = Field(default_factory=PlayerConfig)
     paths: PathsConfig = Field(default_factory=PathsConfig)
     chesscom_api: ChesscomApiConfig = Field(default_factory=ChesscomApiConfig)
-    lichess_api: LichessApiConfig = Field(default_factory=LichessApiConfig)
     engine: EngineConfig = Field(default_factory=EngineConfig)
     maia: MaiaConfig = Field(default_factory=MaiaConfig)
+    opponent: OpponentConfig = Field(default_factory=OpponentConfig)
     repertoire: RepertoireConfig = Field(default_factory=RepertoireConfig)
 
 
@@ -116,7 +139,6 @@ SENSITIVE_FIELDS: tuple[tuple[str, str], ...] = (
     ("player", "lichess_username"),
     ("player", "rating"),
     ("chesscom_api", "user_agent_contact"),
-    ("lichess_api", "token"),
 )
 
 # Fields scanned in tracked files by privacy-check (string values only).
@@ -124,7 +146,6 @@ SCANNED_FIELDS: tuple[tuple[str, str], ...] = (
     ("player", "chesscom_username"),
     ("player", "lichess_username"),
     ("chesscom_api", "user_agent_contact"),
-    ("lichess_api", "token"),
 )
 
 

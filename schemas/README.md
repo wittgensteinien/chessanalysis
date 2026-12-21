@@ -31,3 +31,5 @@ shape changes:
 | `analyze-report.schema.json` | `chesscoach analyze --json` |
 | `weakness-report.schema.json` | `chesscoach weaknesses --json` |
 | `benchmark-report.schema.json` | `chesscoach engine benchmark --json` |
+| `maia-prediction.schema.json` | `chesscoach position predict --json` |
+| `opponent-reply-report.schema.json` | `chesscoach opponent --json` |

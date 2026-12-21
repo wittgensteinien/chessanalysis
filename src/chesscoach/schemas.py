@@ -16,7 +16,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-SCHEMA_VERSION = "1.1.0"
+SCHEMA_VERSION = "1.2.0"
 
 Status = Literal["ok", "warn", "fail"]
 
@@ -283,3 +283,82 @@ class WeaknessReport(BaseModel):
     by_eco: list[EcoWeakness] = Field(default_factory=list)
     by_ply_bucket: list[PlyBucketWeakness] = Field(default_factory=list)
     top_losses: list[LossPosition] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Maia-3 human move prediction
+# ---------------------------------------------------------------------------
+
+
+class Wdl(BaseModel):
+    """Win/draw/loss in permille — Maia value-head human outcome prediction.
+
+    Perspective is the SIDE TO MOVE (UCI convention, raw engine output).
+    NOT an objective engine evaluation: these are predicted human game
+    outcomes for the candidate line.
+    """
+
+    win: int
+    draw: int
+    loss: int
+    perspective: str = "side_to_move"
+
+
+class MaiaCandidate(BaseModel):
+    rank: int  # ordered by policy probability (descending)
+    move_uci: str
+    move_san: str
+    wdl: Wdl | None = None
+    # win−loss permille difference from the side-to-move perspective.
+    # GUI-compat score derived from the value head — NOT centipawns.
+    maia_score: int | None = None
+
+
+class MaiaPrediction(BaseModel):
+    schema_version: str = SCHEMA_VERSION
+    fen: str
+    elo: int  # side-to-move Elo (SelfElo)
+    opponent_elo: int  # OppoElo
+    model: str  # e.g. 'maia3-79m'
+    device: str
+    engine: str  # 'Maia3'
+    candidates: list[MaiaCandidate] = Field(default_factory=list)
+    best_move_uci: str | None = None
+    best_move_san: str | None = None
+    history_plies: int = 0  # move history provided to the model
+    note: str = (
+        "Human move prediction (Maia-3 policy/value heads), side-to-move perspective. "
+        "Candidates are ordered by policy probability; absolute probabilities are not "
+        "exposed by the UCI interface in this release. WDL = predicted human game "
+        "outcome (permille, side to move); maia_score = win−loss difference, NOT "
+        "centipawns. Never mix with Stockfish evaluations."
+    )
+    analysed_at: str
+    cache_hit: bool = False
+
+
+# ---------------------------------------------------------------------------
+# Opponent reply estimation
+# ---------------------------------------------------------------------------
+
+
+class OpponentReply(BaseModel):
+    uci: str
+    san: str
+    # Components kept strictly separate — never merged silently.
+    maia: MaiaCandidate | None = None
+    history_count: int = 0  # times the side to move played this move in own games
+    history_results: dict[str, int] = Field(default_factory=dict)  # win/draw/loss
+    encounter_probability: float | None = None  # heuristic blend (see notes)
+
+
+class OpponentReplyReport(BaseModel):
+    schema_version: str = SCHEMA_VERSION
+    generated_at: str
+    fen: str
+    side_to_move: str  # 'white' | 'black'
+    elo: int  # Maia Elo used for the prediction component
+    sources: list[str] = Field(default_factory=list)  # contributing sources
+    weights: dict[str, float] = Field(default_factory=dict)  # blend weights applied
+    replies: list[OpponentReply] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)

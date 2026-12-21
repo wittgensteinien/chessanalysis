@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -106,6 +106,13 @@ CREATE INDEX IF NOT EXISTS idx_games_player_result ON games (player_result);
 CREATE INDEX IF NOT EXISTS idx_assessments_game ON move_assessments (game_id);
 CREATE INDEX IF NOT EXISTS idx_assessments_class ON move_assessments (classification);
 CREATE INDEX IF NOT EXISTS idx_position_analysis_fen ON position_analysis (fen);
+
+-- Maia-3 prediction cache.
+CREATE TABLE IF NOT EXISTS maia_cache (
+    cache_key TEXT PRIMARY KEY,         -- fen|model|elo|oppo_elo|multipv|history digest
+    payload TEXT NOT NULL,              -- JSON MaiaPrediction
+    created_at TEXT NOT NULL
+);
 """
 
 

@@ -9,8 +9,8 @@
 [player]
 # Fictional placeholders — replace them in config.local.toml.
 chesscom_username = "player_example"
-lichess_username = "player_example_lichess"
-rating = 1500
+lichess_username = "player_example_lichess"  # kept for future use
+rating = 1500          # Chess.com scale
 # ECO codes of preferred opening families, e.g. Scotch Game or Scandinavian.
 preferred_openings = ["C45", "B01"]
 preferred_style = "positional"
@@ -27,12 +27,6 @@ user_agent_contact = ""
 request_delay_seconds = 1.0
 max_retries = 4
 timeout_seconds = 30.0
-
-[lichess_api]
-# Lichess Opening Explorer requires an OAuth token.
-# Deliberately empty here — the real token belongs in config.local.toml only.
-token = ""
-request_delay_seconds = 1.0
 
 [engine]
 # Stockfish. Homebrew path on Apple Silicon.
@@ -57,9 +51,30 @@ mistake_cp = 150
 blunder_cp = 300
 
 [maia]
-# Maia-3 weights. Human move prediction, NOT evaluation.
-model_path = ""
-elo = 1500
+# Maia-3 human move prediction — NOT an evaluation engine.
+# Runs the official maia3-uci (CSSLab/maia3, AGPL-3.0) as an external subprocess
+# from a dedicated venv; torch never enters the core project. Weights download
+# from HuggingFace (UofTCSSLab/Maia3-*) into the git-ignored cache dir.
+# Setup: see README "Maia-3 setup".
+uci_path = "data/maia3/venv/bin/maia3-uci"
+model = "79m"            # built-in alias: 5m | 23m | 79m (79m = best accuracy)
+checkpoint_path = ""     # optional local .pt override
+cache_dir = "data/maia3/hf"
+device = "cpu"           # cpu | mps | cuda
+elo = 1500               # side-to-move Elo (UCI SelfElo)
+# opponent_elo = 1500    # UCI OppoElo; defaults to elo when unset
+multipv = 5              # candidate human moves (1-20)
+use_history = true       # rebuild move history for inference
+temperature = 0.0        # 0 = argmax bestmove (deterministic)
+
+[opponent]
+# Opponent reply estimation blend weights. Heuristic
+# prioritization only — raw components stay separate in the output.
+# Defaults favor personal history (own opponents' reactions).
+weight_maia = 0.4
+weight_history = 0.6
+history_scan_games = 200
+history_ply_limit = 20
 
 [repertoire]
 # Repertoire optimization constraints.
