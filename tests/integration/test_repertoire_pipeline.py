@@ -27,6 +27,7 @@ import pytest
 
 from chesscoach.config import load_config
 from chesscoach.db import connect, init_db
+from chesscoach.opponent import position_key
 
 pytestmark = pytest.mark.integration
 
@@ -238,7 +239,8 @@ def test_repertoire_pipeline_synthetic(tmp_path: Path) -> None:
     assert generated.returncode == 0, generated.stdout + generated.stderr
     report = json.loads(generated.stdout)
     assert report["schema_version"]
-    assert 2 <= report["total_positions"] <= 16
+    assert report["total_positions"] >= 2
+    assert report["trainable_positions"] <= 16
     assert report["nodes"]
     assert report["main_line_san"], "expected a non-empty main line"
     assert report["engine"]
@@ -282,7 +284,16 @@ def test_repertoire_pipeline_synthetic(tmp_path: Path) -> None:
     # -- export -----------------------------------------------------------------
     out_pgn = workspace / "repertoire.pgn"
     exported = run_cli(
-        ["repertoire", "export", "--name", "synthetic", "--out", str(out_pgn), "--json"],
+        [
+            "repertoire",
+            "export",
+            "--name",
+            "synthetic",
+            "--out",
+            str(out_pgn),
+            "--full",
+            "--json",
+        ],
         workspace,
     )
     assert exported.returncode == 0, exported.stdout + exported.stderr
@@ -298,10 +309,157 @@ def test_repertoire_pipeline_synthetic(tmp_path: Path) -> None:
     assert not game.errors
     mainline = list(game.mainline_moves())
     assert len(mainline) >= 2, "expected at least one full move in the main line"
-    # Variations exist (alternative replies / candidates).
+    # The verbose export retains alternative replies / candidates.
     node: chess.pgn.GameNode = game
     variation_count = 0
     while node.variations:
         variation_count += len(node.variations) - 1
         node = node.variations[0]
     assert variation_count >= 1, "expected at least one alternative variation"
+
+    # -- PGN tree invariant: every covered reply has a player response ---------
+    # Regression test: the export must never contain a covered opponent reply
+    # ("reply" / "alt-reply") as a bare leaf variation — each must be followed
+    # by at least one recommended player move ("main" / "alternative").
+    def node_comment(n: chess.pgn.GameNode) -> str:
+        comments: object = getattr(n, "comments", None)
+        if isinstance(comments, list) and comments and isinstance(comments[0], str):
+            return comments[0]
+        c: object = getattr(n, "comment", "")
+        return c if isinstance(c, str) else ""
+
+    def walk(node: chess.pgn.GameNode) -> None:
+        for child in node.variations:
+            comment = node_comment(child)
+            if comment.startswith("[reply |") or comment.startswith("[alt-reply |"):
+                child_comments = [node_comment(c) for c in child.variations]
+                has_player = any(
+                    c.startswith("[main |") or c.startswith("[alternative |")
+                    for c in child_comments
+                )
+                assert has_player, (
+                    f"covered reply {child.move} ({comment}) has no subsequent "
+                    f"player move — children: {child_comments}"
+                )
+            walk(child)
+
+    walk(game)
+
+    # -- report metrics ----------------------------------------------------------
+    assert report["trainable_positions"] >= 1
+    assert report["covered_replies"] >= 1
+    # Depth-limit leaves are intentionally demoted and counted. Check the
+    # accounting against the generation notes rather than requiring zero.
+    demoted_notes = [note for note in report["notes"] if "demoted to uncovered" in note]
+    assert report["incomplete_branches"] == len(demoted_notes)
+    assert report["incomplete_branches"] >= 1
+    # Maia heuristic sources must never be labelled as bare "maia".
+    assert "src=maia " not in text and "src=maia]" not in text, (
+        "bare 'src=maia' label found — heuristic misrepresented as prediction"
+    )
+
+
+@pytest.mark.skipif(
+    not RUN_INTEGRATION, reason="set CHESSCOACH_RUN_INTEGRATION=1 to run live tests"
+)
+def test_theory_source_pipeline_synthetic(tmp_path: Path) -> None:
+    """Theory overrides are forced and the main line stops at its boundary."""
+    config, _ = load_config(REPO_ROOT / "config.local.toml")
+    stockfish = config.engine.stockfish_path
+    maia_uci = str((REPO_ROOT / config.maia.uci_path).resolve())
+    if not Path(stockfish).exists():
+        pytest.skip(f"stockfish not found at {stockfish}")
+    if not Path(maia_uci).exists():
+        pytest.skip(f"maia3-uci not found at {maia_uci}")
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    _build_synthetic_db(workspace / "data" / "chesscoach.db")
+    _write_config(workspace, stockfish, maia_uci)
+    repertoire_dir = workspace / "data" / "repertoires"
+    repertoire_dir.mkdir(parents=True)
+
+    def key_after(moves: list[str]) -> str:
+        board = chess.Board(ROOT_FEN)
+        for san in moves:
+            board.push_san(san)
+        return position_key(board)
+
+    (repertoire_dir / "theory.source.pgn").write_text(
+        f'''[Event "Synthetic theory"]
+[SetUp "1"]
+[FEN "{ROOT_FEN}"]
+[Result "*"]
+
+2.Nf3 Nc6 3.Bb5 *
+''',
+        encoding="utf-8",
+    )
+    generated = run_cli(["repertoire", "generate", "--name", "theory", "--json"], workspace)
+    assert generated.returncode == 0, generated.stdout + generated.stderr
+    report = json.loads(generated.stdout)
+    expected_line = ["Nf3", "Nc6", "Bb5"]
+    assert report["main_line_san"] == expected_line
+
+    root_node = next(node for node in report["nodes"] if node["ply"] == 0)
+    assert root_node["main_move"]["uci"] == "g1f3"
+    assert root_node["main_move"]["source"] == "theory"
+    reply_node = next(
+        node for node in report["nodes"] if node["position_key"] == key_after(["Nf3"])
+    )
+    assert reply_node["main_reply_uci"] == "b8c6"
+    assert any(
+        reply["uci"] == "b8c6" and "theory" in reply["source"] for reply in reply_node["replies"]
+    )
+    boundary = next(
+        node for node in report["nodes"] if node["position_key"] == key_after(expected_line)
+    )
+    assert boundary["side_to_move"] == "black"
+    assert boundary["replies"] == []
+    assert boundary["main_reply_uci"] is None
+
+    out_pgn = workspace / "theory.pgn"
+    exported = run_cli(
+        ["repertoire", "export", "--name", "theory", "--out", str(out_pgn), "--json"],
+        workspace,
+    )
+    assert exported.returncode == 0, exported.stdout + exported.stderr
+    with out_pgn.open(encoding="utf-8") as handle:
+        game = chess.pgn.read_game(handle)
+    assert game is not None
+    board = game.board()
+    exported_line: list[str] = []
+    for move in game.mainline_moves():
+        exported_line.append(board.san(move))
+        board.push(move)
+    assert exported_line == expected_line
+
+    (repertoire_dir / "opponent-ending.source.pgn").write_text(
+        f'''[Event "Synthetic opponent ending"]
+[SetUp "1"]
+[FEN "{ROOT_FEN}"]
+[Result "*"]
+
+2.Nf3 Nc6 3.Bb5 a6 *
+''',
+        encoding="utf-8",
+    )
+    opponent_ending = run_cli(
+        ["repertoire", "generate", "--name", "opponent-ending", "--json"], workspace
+    )
+    assert opponent_ending.returncode == 2
+    assert "ends after an opponent move" in opponent_ending.stdout + opponent_ending.stderr
+
+    (repertoire_dir / "conflict.source.pgn").write_text(
+        f'''[Event "Synthetic conflict"]
+[SetUp "1"]
+[FEN "{ROOT_FEN}"]
+[Result "*"]
+
+2.Nf3 (2.Nc3) 2...Nc6 *
+''',
+        encoding="utf-8",
+    )
+    conflict = run_cli(["repertoire", "generate", "--name", "conflict", "--json"], workspace)
+    assert conflict.returncode == 2
+    assert "conflicting theory" in conflict.stdout + conflict.stderr

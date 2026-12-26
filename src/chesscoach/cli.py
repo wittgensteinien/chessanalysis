@@ -1027,18 +1027,43 @@ def repertoire_export(
     out: Path = typer.Option(
         Path("data/repertoires/repertoire.pgn"), "--out", help="Output PGN path."
     ),
+    full: bool = typer.Option(
+        False,
+        "--full",
+        help="Verbose export: include alternative player moves and uncovered-reply leaves. "
+        "Default is a clean training tree (main line + covered replies only).",
+    ),
+    notes: bool = typer.Option(
+        False,
+        "--notes",
+        help="Embed the local coaching notes (data/repertoires/<name>.notes.json) "
+        "into the player move comments — ChessTempo shows them in the comment panel.",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
     no_redact: bool = typer.Option(False, "--no-redact", help="Do not mask sensitive values."),
 ) -> None:
     """Export a stored repertoire as PGN (ChessTempo/Chessbook compatible)."""
-    from .repertoire import export_pgn, load_repertoire_report
+    from .repertoire import export_pgn, load_notes_file, load_repertoire_report
 
     config, _ = _load(ctx)
     redact = not no_redact
     db_path = db_path_for(_data_dir(config))
+    notes_map: dict[str, str] | None = None
+    if notes:
+        notes_path = db_path.parent / "repertoires" / f"{name}.notes.json"
+        if not notes_path.is_file():
+            _echo(f"error: notes file not found: {notes_path}", config, redact)
+            raise typer.Exit(code=2)
+        notes_map = load_notes_file(notes_path)
     try:
         report = load_repertoire_report(db_path, name)
-        path = export_pgn(report, out)
+        path = export_pgn(
+            report,
+            out,
+            full=full,
+            winning_threshold_cp=config.repertoire.winning_threshold_cp,
+            notes=notes_map,
+        )
     except (ValueError, OSError) as exc:
         _echo(f"error: {exc}", config, redact)
         raise typer.Exit(code=2) from None
@@ -1049,19 +1074,27 @@ def repertoire_export(
                 "out": str(path),
                 "repertoire": name,
                 "positions": report.total_positions,
+                "trainable_positions": report.trainable_positions,
+                "covered_replies": report.covered_replies,
+                "incomplete_branches": report.incomplete_branches,
                 "main_line_san": report.main_line_san,
+                "notes_embedded": len(notes_map) if notes_map is not None else 0,
             },
             config,
             True,
             redact,
         )
         return
-    _echo(
-        f"exported {report.total_positions} positions to {path} "
-        f"(main line: {' '.join(report.main_line_san)})",
-        config,
-        redact,
+    message = (
+        f"exported {report.total_positions} positions "
+        f"({report.trainable_positions} trainable, "
+        f"{report.covered_replies} covered replies, "
+        f"{report.incomplete_branches} incomplete branches) to {path} "
+        f"(main line: {' '.join(report.main_line_san)})"
     )
+    if notes_map is not None:
+        message += f" — {len(notes_map)} coaching notes embedded"
+    _echo(message, config, redact)
 
 
 @repertoire_app.command("show")
