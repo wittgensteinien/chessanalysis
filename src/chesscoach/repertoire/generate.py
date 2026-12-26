@@ -680,25 +680,6 @@ class _Generator:
             cand.to_move(probability=None) for cand in ordered if cand.uci != main.uci
         ][:3]
 
-        # Winning threshold: if the position after the main move is already
-        # winning from the player's perspective, stop expanding this branch.
-        # This avoids "engine punishment" lines where opponent replies become
-        # unrealistic and evaluations skyrocket. The main move is still
-        # recorded (appears in the PGN with a "winning" comment).
-        # Theory moves are exempt: the source PGN defines what to learn,
-        # regardless of engine evaluation.
-        if main.source != "theory":
-            mover_cp = score_to_cp(main.score_model())
-            if mover_cp is not None and not self.player_white:
-                mover_cp = -mover_cp
-            if mover_cp is not None and mover_cp >= rep.winning_threshold_cp:
-                self.notes.append(
-                    f"ply {node.ply}: winning position after {main.san} "
-                    f"({mover_cp:+.0f}cp >= {rep.winning_threshold_cp}cp) — "
-                    "branch stopped (winning threshold reached)"
-                )
-                return
-
         # Only the main move is expanded; alternatives are information only.
         child = board.copy(stack=True)
         child.push(chess.Move.from_uci(main.uci))
@@ -711,6 +692,26 @@ class _Generator:
             return
         if child_key not in node.children:
             node.children.append(child_key)
+
+        # Winning threshold: if the position after the main move is already
+        # winning from the player's perspective, stop expanding this branch.
+        # This avoids "engine punishment" lines where opponent replies become
+        # unrealistic and evaluations skyrocket. The main move and its child
+        # remain linked as an explicit leaf for validation and PGN export.
+        # Theory moves are exempt: the source PGN defines what to learn,
+        # regardless of engine evaluation.
+        if main.source != "theory":
+            mover_cp = score_to_cp(main.score_model())
+            if mover_cp is not None and not self.player_white:
+                mover_cp = -mover_cp
+            if mover_cp is not None and mover_cp >= rep.winning_threshold_cp:
+                self.notes.append(
+                    f"ply {node.ply}: winning position after {main.san} "
+                    f"({mover_cp:+.0f}cp >= {rep.winning_threshold_cp}cp) — "
+                    "branch stopped (winning threshold reached)"
+                )
+                self.nodes[child_key].expanded = True
+                return
 
     # -- Opponent nodes: cover likely replies ------------------------------------
 

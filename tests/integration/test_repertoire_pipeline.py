@@ -463,3 +463,56 @@ def test_theory_source_pipeline_synthetic(tmp_path: Path) -> None:
     conflict = run_cli(["repertoire", "generate", "--name", "conflict", "--json"], workspace)
     assert conflict.returncode == 2
     assert "conflicting theory" in conflict.stdout + conflict.stderr
+
+
+@pytest.mark.skipif(
+    not RUN_INTEGRATION, reason="set CHESSCOACH_RUN_INTEGRATION=1 to run live tests"
+)
+def test_winning_threshold_links_leaf_synthetic(tmp_path: Path) -> None:
+    """A winning main move keeps a linked, explicitly finished child leaf."""
+    config, _ = load_config(REPO_ROOT / "config.local.toml")
+    stockfish = config.engine.stockfish_path
+    maia_uci = str((REPO_ROOT / config.maia.uci_path).resolve())
+    if not Path(stockfish).exists():
+        pytest.skip(f"stockfish not found at {stockfish}")
+    if not Path(maia_uci).exists():
+        pytest.skip(f"maia3-uci not found at {maia_uci}")
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    _build_synthetic_db(workspace / "data" / "chesscoach.db")
+    _write_config(workspace, stockfish, maia_uci)
+    with (workspace / "config.local.toml").open("a", encoding="utf-8") as handle:
+        handle.write("winning_threshold_cp = 1\n")
+
+    generated = run_cli(["repertoire", "generate", "--name", "winning", "--json"], workspace)
+    assert generated.returncode == 0, generated.stdout + generated.stderr
+    report = json.loads(generated.stdout)
+    assert any("winning threshold reached" in note for note in report["notes"])
+    root_node = next(node for node in report["nodes"] if node["ply"] == 0)
+    assert root_node["main_move"] is not None
+    assert len(root_node["children"]) == 1
+    child = next(
+        node for node in report["nodes"] if node["position_key"] == root_node["children"][0]
+    )
+    assert child["expanded"] is True
+    assert child["main_move"] is None
+    assert child["replies"] == []
+
+    validated = run_cli(["repertoire", "validate", "--name", "winning", "--json"], workspace)
+    assert validated.returncode == 0, validated.stdout + validated.stderr
+    validation = json.loads(validated.stdout)
+    assert not any(issue["kind"] == "fen_mismatch" for issue in validation["issues"])
+    assert validation["budget_ok"] is True
+
+    out_pgn = workspace / "winning.pgn"
+    exported = run_cli(
+        ["repertoire", "export", "--name", "winning", "--out", str(out_pgn), "--json"],
+        workspace,
+    )
+    assert exported.returncode == 0, exported.stdout + exported.stderr
+    with out_pgn.open(encoding="utf-8") as handle:
+        game = chess.pgn.read_game(handle)
+    assert game is not None
+    assert not game.errors
+    assert len(list(game.mainline_moves())) == 1
