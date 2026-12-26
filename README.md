@@ -86,12 +86,25 @@ uv run chesscoach repertoire show --name scotch --json
 # Local spaced-repetition training
 uv run chesscoach serve --name scotch --open    # http://127.0.0.1:8765
 uv run chesscoach serve --name scotch --port 9000
+uv run chesscoach serve --name scotch --focus-main-line
 
 # Configuration and privacy
 uv run chesscoach config show             # sensitive values masked
 uv run chesscoach privacy-check
 uv run chesscoach privacy-check --staged
 ```
+
+`repertoire generate` also accepts `--max-replies-per-node`,
+`--min-reach-probability` and `--max-phase2-duration-seconds` for per-run
+tuning. A local `data/repertoires/<name>.source.pgn` can define theoretical
+moves for both sides. Each position must have one unambiguous theoretical move;
+conflicting variations are rejected. The source must end at a player move so
+every covered opponent reply has a subsequent player response.
+
+`repertoire export` writes a clean training tree by default: covered replies
+with a recommended response only. Use `--full` to include alternative moves and
+uncovered leaves, or `--notes` to embed the local coaching notes in player-move
+comments.
 
 ### Optional: Maia-3 setup
 
@@ -157,6 +170,9 @@ configuration error.
   demonstrated before the line continues.
 - The transparent SM-2-lite schedule starts at 1 day, then 3 days, then uses
   interval × ease. A wrong answer schedules a relearn in 10 minutes.
+- With `--focus-main-line`, new cards are served main line first, then the
+  recommended responses to probable early deviations. Due cards keep their
+  SM-2 order.
 - Notes live in `data/repertoires/<name>.notes.json`; move preferences live in
   `data/repertoires/<name>.prefs.json`. Both are local and git-ignored.
 - White and Black repertoires are supported, with automatic board orientation.

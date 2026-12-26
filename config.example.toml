@@ -102,9 +102,14 @@ history_ply_limit = 20
 expansion_tier = "standard"
 validation_tier = "deep"
 validate_mainline_deep = true
-# Black reply coverage at each node.
+# Opponent reply coverage at each node.
 max_replies_per_node = 4
 min_reply_probability = 0.02
+# Stop a branch when its evaluation is already winning for the player.
+winning_threshold_cp = 300
+# Phase 2 side-branch limits: minimum reach probability and duration safety valve.
+min_reach_probability = 0.01
+max_phase2_duration_seconds = 300
 # Default root position for `repertoire generate` (empty = pass --root-fen).
 # Example (position after 1.e4 e5): see README.
 root_fen = ""
