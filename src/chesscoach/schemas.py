@@ -16,7 +16,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-SCHEMA_VERSION = "1.4.0"
+SCHEMA_VERSION = "1.6.0"
 
 Status = Literal["ok", "warn", "fail"]
 
@@ -375,7 +375,12 @@ class RepertoireMove(BaseModel):
     probability: float | None = None  # encounter probability (Black replies); 1.0 mainline
     eval_cp: int | None = None  # White POV after the move; None when mate
     eval_mate: int | None = None  # mate in N (positive = White mates)
-    source: str = ""  # 'stockfish' | 'history' | 'maia' | 'blend'
+    # 'stockfish' | 'history' | 'preference' | 'history+stockfish' for player
+    # moves; 'maia-rank-heuristic' | 'history' | 'maia-rank-heuristic+history'
+    # for opponent replies. NEVER bare 'maia': absolute Maia policy
+    # probabilities are not exposed by UCI — only a documented rank-decay
+    # heuristic over the candidate ordering is available.
+    source: str = ""
     hist_count: int = 0  # times played at this position in own games
     hist_win_rate: float | None = None  # own results with this move (mover perspective)
 
@@ -388,9 +393,10 @@ class RepertoireNode(BaseModel):
     priority: float  # reach probability from root
     expanded: bool = False
     budget_limited: bool = False  # expansion cut short by the learning budget
-    main_move: RepertoireMove | None = None  # recommended move (White nodes)
+    main_move: RepertoireMove | None = None  # recommended move (player nodes)
     alternatives: list[RepertoireMove] = Field(default_factory=list)  # evaluated, not chosen
-    replies: list[RepertoireMove] = Field(default_factory=list)  # covered Black replies
+    replies: list[RepertoireMove] = Field(default_factory=list)  # covered opponent replies
+    main_reply_uci: str | None = None  # theoretical/main reply (opponent nodes)
     uncovered_replies: list[RepertoireMove] = Field(default_factory=list)  # beyond budget/depth
     coverage: float | None = None  # covered probability mass (Black nodes)
     children: list[str] = Field(default_factory=list)  # position keys
@@ -419,6 +425,12 @@ class RepertoireReport(BaseModel):
     max_depth_plies: int
     nodes: list[RepertoireNode] = Field(default_factory=list)
     total_positions: int = 0
+    # Learning-budget accounting (schema 1.5.0):
+    # only unique player-to-move positions with a recommended move consume
+    # the budget — opponent nodes are free (the player does not choose them).
+    trainable_positions: int = 0  # unique player nodes with main_move set
+    covered_replies: int = 0  # opponent replies with a subsequent player move
+    incomplete_branches: int = 0  # covered replies demoted: child never expanded
     main_line_san: list[str] = Field(default_factory=list)
     min_coverage: float | None = None
     avg_coverage: float | None = None

@@ -210,6 +210,18 @@
           "title": "Replies",
           "type": "array"
         },
+        "main_reply_uci": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Main Reply Uci"
+        },
         "uncovered_replies": {
           "items": {
             "$ref": "#/$defs/RepertoireMove"
@@ -250,7 +262,7 @@
   },
   "properties": {
     "schema_version": {
-      "const": "1.4.0",
+      "const": "1.6.0",
       "type": "string"
     },
     "generated_at": {
@@ -288,6 +300,21 @@
     "total_positions": {
       "default": 0,
       "title": "Total Positions",
+      "type": "integer"
+    },
+    "trainable_positions": {
+      "default": 0,
+      "title": "Trainable Positions",
+      "type": "integer"
+    },
+    "covered_replies": {
+      "default": 0,
+      "title": "Covered Replies",
+      "type": "integer"
+    },
+    "incomplete_branches": {
+      "default": 0,
+      "title": "Incomplete Branches",
       "type": "integer"
     },
     "main_line_san": {

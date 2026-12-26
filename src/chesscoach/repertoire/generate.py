@@ -4,9 +4,20 @@ Algorithm (deterministic given cached engine results):
 
 1. Build the history map ONCE (own moves + opponents' replies at each
    position, filtered by time class / ECO / opponent rating band).
-2. Best-first expansion of the position graph from the root FEN. The
-   frontier is ordered by reach probability; each unique position key
-   (4-field FEN, transposition-deduplicated) costs 1 from the budget.
+2. Two-phase expansion of the position graph from the root FEN:
+   - **Phase 1 (main line)**: follow the main line explicitly (player main
+     moves + most likely opponent replies) up to ``max_depth``. This
+     guarantees the repertoire backbone is complete — reach probability
+     decays with depth (multiplied by reply probabilities), so a pure
+     best-first order would stop the main line early in favor of shallow
+     side branches.
+   - **Phase 2 (best-first)**: expand all remaining frontier nodes ordered
+     by TRUE reach probability, until the trainable budget is exhausted.
+     This allocates the remaining budget across the entire tree,
+     prioritizing frequently encountered positions.
+   Only unique TRAINABLE positions (player to move) count against the
+   budget — opponent nodes are free: the player does not choose the
+   opponent's move.
 3. Player nodes (side to move = repertoire owner, derived from the root FEN):
    candidates = Stockfish MultiPV lines within ``max_eval_loss_cp`` of the
    best line UNION historically played moves (explicitly analysed when
@@ -14,16 +25,25 @@ Algorithm (deterministic given cached engine results):
    in :mod:`.scoring` (evaluations flipped to the player's perspective for
    a Black repertoire); the best becomes the main move, the rest are
    recorded as alternatives (information only, not expanded).
-4. Opponent nodes: replies = blend of Maia-3 rank-decay scores and personal
-   history frequencies (same heuristic as ``chesscoach opponent``). The
-   highest-probability replies are covered until ``min_opponent_coverage``
-   or slot/budget limits; the rest are recorded as uncovered.
+4. Opponent nodes: replies = blend of Maia-3 rank-decay heuristic scores
+   and personal history frequencies (same heuristic as
+   ``chesscoach opponent``). The highest-probability replies are covered
+   until ``min_opponent_coverage`` or slot/budget limits; the rest are
+   recorded as uncovered. A reply is only "covered" when its child player
+   position was actually expanded (has a recommended main move) — covered
+   replies without a subsequent player move are pruned post-hoc and
+   reported as incomplete branches.
 5. The main line (main moves + most likely replies) is re-checked at the
    deep tier when ``validate_mainline_deep`` is enabled.
 
 Objective engine evaluation, human move prediction, empirical outcomes and
 personal performance stay separate fields — never merged into one metric.
 No Elo-gain claims are derived from the scoring.
+
+Maia semantics: absolute policy probabilities are NOT exposed by the maia3
+UCI interface; only the candidate ORDER reflects policy probability. The
+rank-decay scores derived from that order are a HEURISTIC — they are
+labelled ``maia-rank-heuristic`` in move sources, never bare ``maia``.
 """
 
 from __future__ import annotations
@@ -32,6 +52,7 @@ import heapq
 import itertools
 import json
 import sqlite3
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -59,13 +80,29 @@ from .scoring import (
     score_to_cp,
     score_white_move,
 )
+from .theory import load_theory
 
-# Frontier boost for main-line nodes: any main-line node pops before any
-# side-line node (max reach probability is 1.0), so the main line extends to
-# max_depth BEFORE the budget is spent on breadth. Reach probabilities stored
-# on nodes stay true; only the expansion ORDER is affected. This guarantees
-# the gambit continuation after the key move is actually covered.
-MAINLINE_BOOST = 2.0
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+
+# Source label for the Maia rank-decay heuristic. Absolute Maia policy
+# probabilities are not exposed by the UCI interface — only the candidate
+# ordering is. Labelling the derived scores as bare "maia" would misrepresent
+# a heuristic as a model prediction.
+MAIA_HEURISTIC_SOURCE = "maia-rank-heuristic"
+
+# Audit threshold: when the same normalized probability pattern appears at
+# this many unrelated opponent positions, the pattern is flagged in the
+# report notes as a likely heuristic artifact (not genuine Maia inference).
+MAIA_PATTERN_AUDIT_THRESHOLD = 3
+
+# Graph-size safety cap multiplier: the position graph can hold up to
+# budget * GRAPH_SIZE_MULTIPLIER nodes. This is NOT the learning budget —
+# it prevents unbounded memory growth. The learning budget is consumed at
+# expansion time (expand_own), counting only positions actually expanded
+# with a recommended move.
+GRAPH_SIZE_MULTIPLIER = 5
 
 
 def _resolve_preference(board: chess.Board, raw: str) -> str | None:
@@ -85,9 +122,8 @@ def load_preferences(db_path: Path, name: str) -> dict[str, str]:
     """Load local move preferences: ``data/repertoires/<name>.prefs.json``.
 
     Maps position_key -> move (UCI or SAN). A preference forces the main move
-    at that White node (e.g. a course line the user wants to learn,
-    even when history/scoring would pick another move). The override is
-    always recorded in the report notes and the move's ``source`` field —
+    at a player node when history/scoring would pick another move. The override
+    is always recorded in the report notes and the move's ``source`` field —
     never silent. Missing file -> no preferences.
     """
     path = db_path.parent / "repertoires" / f"{name}.prefs.json"
@@ -143,6 +179,7 @@ class _Generator:
         notes: list[str],
         log: Callable[[str], None],
         prefs: dict[str, str] | None = None,
+        theory: dict[str, str] | None = None,
     ) -> None:
         self.config = config
         self.rep: RepertoireConfig = config.repertoire
@@ -156,6 +193,7 @@ class _Generator:
         self.notes = notes
         self.log = log
         self.prefs = prefs or {}
+        self.theory = theory or {}
         self.weights = ScoringWeights(
             eval=self.rep.weight_eval,
             history=self.rep.weight_history,
@@ -167,47 +205,46 @@ class _Generator:
         self.nodes: dict[str, RepertoireNode] = {}
         self.boards: dict[str, chess.Board] = {}
         self.frontier: list[tuple[float, int, str]] = []
-        self.mainline: set[str] = set()
+        # Trainable positions: unique player-to-move position keys that were
+        # actually EXPANDED (main_move set). Only these count against the
+        # learning budget — merely adding a position to the graph is free.
+        self.trainable: set[str] = set()
+        # Maia pattern audit: map normalized probability pattern -> count of
+        # unrelated opponent positions exhibiting it.
+        self._maia_patterns: dict[tuple[float, ...], int] = {}
         self._seq = itertools.count(1)
         self.maia_available = True
+        # Count of covered replies demoted to uncovered during pruning
+        # (child player position never expanded — incomplete branch).
+        self.incomplete_branch_count = 0
 
     # -- graph management ------------------------------------------------------
 
-    def _effective_priority(self, priority: float, key: str) -> float:
-        """Frontier priority: true reach probability + main-line boost."""
-        return priority + (MAINLINE_BOOST if key in self.mainline else 0.0)
+    def _is_trainable(self, board: chess.Board) -> bool:
+        """A position is trainable when the repertoire owner is to move."""
+        return board.turn == self.player
 
-    def add_node(
-        self, board: chess.Board, ply: int, priority: float, on_mainline: bool = False
-    ) -> str | None:
-        """Add a position; returns its key, or None when the budget is exhausted.
+    def add_node(self, board: chess.Board, ply: int, priority: float) -> str | None:
+        """Add a position; returns its key, or None when the graph is full.
 
         Transpositions merge into the existing node (highest priority wins).
-        ``on_mainline`` marks the node as part of the main line (main move at
-        White nodes, most likely reply at Black nodes) for expansion order.
+        The learning budget is NOT consumed here — it is consumed at expansion
+        time in ``expand_own``. This allows the graph to contain covered
+        replies whose children may or may not be expanded depending on budget
+        priority. A separate graph-size cap prevents unbounded growth.
         """
         key = position_key(board)
         existing = self.nodes.get(key)
         if existing is not None:
-            if on_mainline and key not in self.mainline:
-                self.mainline.add(key)
-                if not existing.expanded:
-                    heapq.heappush(
-                        self.frontier,
-                        (-self._effective_priority(existing.priority, key), next(self._seq), key),
-                    )
             if priority > existing.priority:
                 existing.priority = round(priority, 4)
                 if not existing.expanded:
-                    heapq.heappush(
-                        self.frontier,
-                        (-self._effective_priority(priority, key), next(self._seq), key),
-                    )
+                    heapq.heappush(self.frontier, (-priority, next(self._seq), key))
             return key
-        if len(self.nodes) >= self.budget:
+        # Graph-size safety cap (not the learning budget): prevents unbounded
+        # memory growth from adding all covered replies at every node.
+        if len(self.nodes) >= self.budget * GRAPH_SIZE_MULTIPLIER:
             return None
-        if on_mainline:
-            self.mainline.add(key)
         self.nodes[key] = RepertoireNode(
             position_key=key,
             fen=board.fen(),
@@ -217,16 +254,132 @@ class _Generator:
         )
         # Keep the move stack: Maia-3 conditions on history.
         self.boards[key] = board.copy(stack=True)
-        heapq.heappush(
-            self.frontier, (-self._effective_priority(priority, key), next(self._seq), key)
-        )
+        heapq.heappush(self.frontier, (-priority, next(self._seq), key))
         return key
 
     def run(self, root_board: chess.Board) -> str:
-        root_key = self.add_node(root_board, 0, 1.0, on_mainline=True)
+        """Two-phase expansion.
+
+        Phase 1 — main line: follow the main line explicitly (player main
+        moves + most likely opponent replies) up to ``max_depth``. This
+        guarantees the repertoire backbone is complete regardless of how
+        reach probability decays with depth. Side branches encountered along
+        the way are added to the frontier but NOT expanded yet.
+
+        Phase 2 — best-first: expand all remaining frontier nodes ordered by
+        true reach probability, until the trainable budget is exhausted.
+        This allocates the remaining budget across the entire tree,
+        prioritizing frequently encountered positions.
+        """
+        root_key = self.add_node(root_board, 0, 1.0)
         assert root_key is not None  # budget >= 1 guaranteed by caller
-        while self.frontier and len(self.nodes) < self.budget:
-            _, _, key = heapq.heappop(self.frontier)
+
+        # -- Phase 1: main line to max_depth ------------------------------------
+        # When the root position is covered by the theory PGN, Phase 1 follows
+        # the theoretical main line exclusively. When the theory is exhausted
+        # (position not in the index), the main line STOPS — it never silently
+        # falls back to Maia. Without theory, Phase 1 follows main moves and
+        # highest-probability replies as before.
+        theory_active = root_key in self.theory
+        key: str | None = root_key
+        visited: set[str] = set()
+        while key is not None and key not in visited:
+            visited.add(key)
+            node = self.nodes[key]
+            if node.expanded:
+                break
+            board = self.boards[key]
+            if node.ply >= self.max_depth:
+                node.expanded = True
+                break
+            if len(self.trainable) >= self.budget:
+                break
+
+            theory_uci = self.theory.get(node.position_key)
+
+            # Theory exhausted on the main line — stop here and leave the
+            # boundary as a leaf. Expanding it here would create a non-theory
+            # main move/reply that _main_line and the PGN export could follow.
+            # Side branches already in the frontier remain available in Phase 2.
+            if theory_active and theory_uci is None:
+                if board.turn == self.player:
+                    # The last theory move was an opponent reply. Keeping it
+                    # covered would require a player response that the source
+                    # does not provide; silently dropping it would lose theory.
+                    raise ValueError(
+                        f"theory source ends after an opponent move at ply {node.ply}; "
+                        "add the player's response or end the source at a player move"
+                    )
+                self.notes.append(
+                    f"Main line: theory exhausted at ply {node.ply} — "
+                    "stopping (no silent fallback to Maia; boundary left as leaf)"
+                )
+                node.expanded = True
+                break
+
+            if board.turn == self.player:
+                self.expand_own(node, board, node.priority)
+            else:
+                self.expand_opp(node, board, node.priority)
+            node.expanded = True
+            self.log(
+                f"  [main] [{len(self.trainable)}/{self.budget}] ply={node.ply} "
+                f"{node.side_to_move} priority={node.priority:.3f}"
+                f"{' [theory]' if theory_uci else ''}"
+            )
+            # Follow the main line: theory move when present, main move at
+            # player nodes, main_reply_uci at opponent nodes.
+            child_key: str | None = None
+            if theory_uci is not None:
+                move = chess.Move.from_uci(theory_uci)
+                if move in board.legal_moves:
+                    reply_board = board.copy(stack=True)
+                    reply_board.push(move)
+                    candidate = position_key(reply_board)
+                    if candidate in node.children:
+                        child_key = candidate
+            elif board.turn == self.player:
+                if node.main_move is not None and node.children:
+                    child_key = node.children[0]
+            elif node.replies:
+                reply_uci = (
+                    node.main_reply_uci
+                    or max(node.replies, key=lambda r: (r.probability or 0.0, r.uci)).uci
+                )
+                reply_board = board.copy(stack=True)
+                reply_board.push(chess.Move.from_uci(reply_uci))
+                candidate = position_key(reply_board)
+                if candidate in node.children:
+                    child_key = candidate
+            key = child_key
+
+        # -- Phase 2: best-first expansion of side branches ---------------------
+        # Stop criteria (from lazy expansion analysis):
+        # - Budget exhausted (len(self.trainable) >= self.budget)
+        # - Reach probability below min_reach_probability (anecdotal variations)
+        # - Max duration exceeded (safety valve)
+        phase2_start = time.monotonic()
+        min_prob = self.rep.min_reach_probability
+        max_duration = self.rep.max_phase2_duration_seconds
+        while self.frontier and len(self.trainable) < self.budget:
+            neg_priority, _, key = heapq.heappop(self.frontier)
+            priority = -neg_priority
+            # Stop when reach probability is too low — anecdotal variations
+            # not worth learning budget or compute time.
+            if priority < min_prob:
+                self.notes.append(
+                    f"Phase 2 stopped: priority {priority:.4f} < min_reach_probability {min_prob}"
+                )
+                break
+            # Stop when max duration is exceeded.
+            if max_duration > 0:
+                elapsed = time.monotonic() - phase2_start
+                if elapsed > max_duration:
+                    self.notes.append(
+                        f"Phase 2 stopped: duration {elapsed:.0f}s > "
+                        f"max_phase2_duration_seconds {max_duration}s"
+                    )
+                    break
             node = self.nodes[key]
             if node.expanded:
                 continue
@@ -234,23 +387,117 @@ class _Generator:
             if node.ply >= self.max_depth:
                 node.expanded = True  # leaf at the depth limit
                 continue
-            # Children inherit the TRUE reach probability (node.priority),
-            # never the boosted frontier value.
             if board.turn == self.player:
                 self.expand_own(node, board, node.priority)
             else:
                 self.expand_opp(node, board, node.priority)
             node.expanded = True
             self.log(
-                f"  [{len(self.nodes)}/{self.budget}] ply={node.ply} "
+                f"  [{len(self.trainable)}/{self.budget}] ply={node.ply} "
                 f"{node.side_to_move} priority={node.priority:.3f} expanded"
             )
+        self._prune_incomplete_branches()
+        self._audit_maia_patterns()
         return root_key
+
+    # -- post-processing -------------------------------------------------------
+
+    def _prune_incomplete_branches(self) -> None:
+        """Demote covered replies whose child player node was never expanded.
+
+        A covered opponent reply MUST have at least one subsequent recommended
+        player move. When the budget or depth limit prevented the child player
+        node from being expanded (no ``main_move``), the reply is demoted to
+        ``uncovered_replies`` and the branch is reported as incomplete.
+        """
+        opponent_str = "black" if self.player_white else "white"
+        for node in self.nodes.values():
+            if node.side_to_move != opponent_str or not node.replies:
+                continue
+            parent_board = self.boards.get(node.position_key)
+            if parent_board is None:
+                continue
+            still_covered: list[RepertoireMove] = []
+            live_children: list[str] = []
+            for reply in node.replies:
+                try:
+                    move = chess.Move.from_uci(reply.uci)
+                except ValueError:
+                    node.uncovered_replies.append(reply)
+                    continue
+                if move not in parent_board.legal_moves:
+                    node.uncovered_replies.append(reply)
+                    continue
+                child = parent_board.copy(stack=True)
+                child.push(move)
+                child_key = position_key(child)
+                child_node = self.nodes.get(child_key)
+                if child_node is not None and child_node.main_move is not None:
+                    still_covered.append(reply)
+                    if child_key not in live_children:
+                        live_children.append(child_key)
+                else:
+                    # Child player position missing or never expanded
+                    # (budget/depth limit) — no recommended response exists.
+                    node.uncovered_replies.append(reply)
+                    self.incomplete_branch_count += 1
+                    self.notes.append(
+                        f"ply {node.ply}: reply {reply.san} demoted to uncovered — "
+                        "child player position has no recommended move "
+                        "(incomplete branch)"
+                    )
+            if len(still_covered) != len(node.replies):
+                node.replies = still_covered
+                node.children = live_children
+                node.coverage = (
+                    round(sum(r.probability or 0.0 for r in still_covered), 4)
+                    if still_covered
+                    else None
+                )
+
+    def _audit_maia_patterns(self) -> None:
+        """Flag identical probability patterns across unrelated positions.
+
+        The Maia rank-decay heuristic produces the same normalized scores for
+        any position with the same number of candidates and no history blend.
+        When the same pattern appears at many unrelated opponent nodes, it is
+        a heuristic artifact — not genuine per-position Maia inference — and
+        must be reported as such.
+        """
+        if not self._maia_patterns:
+            return
+        flagged = [
+            (pattern, count)
+            for pattern, count in self._maia_patterns.items()
+            if count >= MAIA_PATTERN_AUDIT_THRESHOLD
+        ]
+        if flagged:
+            total_flagged = sum(count for _, count in flagged)
+            self.notes.append(
+                f"MAIA AUDIT: identical probability pattern(s) detected across "
+                f"{total_flagged} unrelated opponent positions "
+                f"({len(flagged)} distinct pattern(s)). These are rank-decay "
+                f"HEURISTIC values ({MAIA_HEURISTIC_SOURCE}), not genuine "
+                "per-position Maia policy probabilities — absolute probabilities "
+                "are not exposed by the maia3 UCI interface."
+            )
 
     # -- Player nodes: choose the repertoire move -------------------------------
 
     def expand_own(self, node: RepertoireNode, board: chess.Board, priority: float) -> None:
         rep = self.rep
+
+        # Learning budget: consumed at expansion time, not at graph-add time.
+        # Only player positions actually expanded (main_move set) count.
+        if node.position_key not in self.trainable:
+            if len(self.trainable) >= self.budget:
+                self.notes.append(
+                    f"ply {node.ply}: budget exhausted ({self.budget}) — "
+                    "node left as leaf (not expanded)"
+                )
+                return
+            self.trainable.add(node.position_key)
+
         analysis = self.sf.analyse(
             board, depth=self.depth, multipv=self.multipv, tier=rep.expansion_tier
         )
@@ -333,8 +580,8 @@ class _Generator:
         ordered = sorted(candidates.values(), key=rank_key)
         main = ordered[0]
 
-        # Explicit move preference (e.g. a course line to learn):
-        # forces the main move at this node. The override is recorded in the
+        # Explicit move preference: force the main move at this node.
+        # The override is recorded in the
         # report notes and in the move's source field — never silent.
         pref_raw = self.prefs.get(node.position_key)
         pref_uci: str | None = None
@@ -392,16 +639,70 @@ class _Generator:
                     f"ply {node.ply}: preference {pref_raw!r} is not legal here — ignored"
                 )
 
+        # Theoretical move from source PGN — highest-priority override.
+        # Theory defines what the repertoire owner wants to learn; it overrides
+        # both scoring and prefs. Recorded in notes and source — never silent.
+        theory_uci = self.theory.get(node.position_key)
+        if theory_uci is not None:
+            move = chess.Move.from_uci(theory_uci)
+            if move in board.legal_moves:
+                if theory_uci not in candidates:
+                    child = board.copy(stack=True)
+                    child.push(move)
+                    child_analysis = self.sf.analyse(
+                        child, depth=self.depth, multipv=1, tier=rep.expansion_tier
+                    )
+                    child_best = child_analysis.lines[0] if child_analysis.lines else None
+                    cand = _Candidate(
+                        uci=theory_uci,
+                        san=board.san(move),
+                        eval_cp=child_best.score.cp if child_best else None,
+                        eval_mate=child_best.score.mate if child_best else None,
+                        source="theory",
+                    )
+                    candidates[theory_uci] = cand
+                    ordered = sorted(candidates.values(), key=rank_key)
+                main = candidates[theory_uci]
+                main.source = "theory"
+                best = ordered[0]
+                if best.uci != theory_uci:
+                    self.notes.append(
+                        f"ply {node.ply}: theory override — {main.san} forced "
+                        f"(scored best was {best.san})"
+                    )
+            else:
+                self.notes.append(
+                    f"ply {node.ply}: theory move {theory_uci} is illegal here — ignored"
+                )
+
         node.main_move = main.to_move(probability=1.0)
         node.alternatives = [
             cand.to_move(probability=None) for cand in ordered if cand.uci != main.uci
         ][:3]
 
+        # Winning threshold: if the position after the main move is already
+        # winning from the player's perspective, stop expanding this branch.
+        # This avoids "engine punishment" lines where opponent replies become
+        # unrealistic and evaluations skyrocket. The main move is still
+        # recorded (appears in the PGN with a "winning" comment).
+        # Theory moves are exempt: the source PGN defines what to learn,
+        # regardless of engine evaluation.
+        if main.source != "theory":
+            mover_cp = score_to_cp(main.score_model())
+            if mover_cp is not None and not self.player_white:
+                mover_cp = -mover_cp
+            if mover_cp is not None and mover_cp >= rep.winning_threshold_cp:
+                self.notes.append(
+                    f"ply {node.ply}: winning position after {main.san} "
+                    f"({mover_cp:+.0f}cp >= {rep.winning_threshold_cp}cp) — "
+                    "branch stopped (winning threshold reached)"
+                )
+                return
+
         # Only the main move is expanded; alternatives are information only.
-        # The main-move child is on the main line (expansion order boost).
         child = board.copy(stack=True)
         child.push(chess.Move.from_uci(main.uci))
-        child_key = self.add_node(child, node.ply + 1, priority, on_mainline=True)
+        child_key = self.add_node(child, node.ply + 1, priority)
         if child_key is None:
             node.budget_limited = True
             self.notes.append(
@@ -417,6 +718,9 @@ class _Generator:
         rep = self.rep
 
         # Maia-3 human move prediction (rank order only, rank-decay heuristic).
+        # Absolute policy probabilities are NOT exposed by the maia3 UCI
+        # interface — maia_rank_scores is a documented HEURISTIC over the
+        # candidate ordering, not a model probability output.
         maia_scores: dict[str, float] = {}
         maia_sans: dict[str, str] = {}
         if self.maia_available:
@@ -459,7 +763,7 @@ class _Generator:
                     sans[uci] = uci
             parts = []
             if uci in maia_scores:
-                parts.append("maia")
+                parts.append(MAIA_HEURISTIC_SOURCE)
             if uci in opp_here:
                 parts.append("history")
             sources[uci] = "+".join(parts)
@@ -469,6 +773,46 @@ class _Generator:
         if total_p <= 0:
             return
         probs = {uci: p / total_p for uci, p in probs.items()}
+
+        # Theoretical opponent reply from source PGN — always covered and
+        # always the main reply, EVEN when Maia assigns it very low
+        # probability. Theory overrides prediction on the main line.
+        theory_uci = self.theory.get(node.position_key)
+        theory_reply: str | None = None
+        if theory_uci is not None:
+            try:
+                theory_move = chess.Move.from_uci(theory_uci)
+            except ValueError:
+                theory_move = None
+            if theory_move is not None and theory_move in board.legal_moves:
+                theory_reply = theory_uci
+                theory_blend_probability = probs.get(theory_uci, 0.0)
+                if theory_uci not in probs:
+                    probs[theory_uci] = 0.0
+                    try:
+                        sans[theory_uci] = board.san(theory_move)
+                    except ValueError:
+                        sans[theory_uci] = theory_uci
+                    sources[theory_uci] = "theory"
+                else:
+                    sources[theory_uci] = "theory+" + sources.get(theory_uci, "")
+                # Re-normalize after injection.
+                total_p = sum(probs.values())
+                if total_p > 0:
+                    probs = {uci: p / total_p for uci, p in probs.items()}
+                self.notes.append(
+                    f"ply {node.ply}: theory reply {sans[theory_uci]} forced "
+                    "(pre-override blend probability was "
+                    f"{theory_blend_probability:.4f})"
+                )
+            else:
+                self.notes.append(f"ply {node.ply}: theory reply {theory_uci} is illegal — ignored")
+
+        # Maia pattern audit: record the normalized probability pattern (sorted
+        # descending, rounded) to detect heuristic artifacts across positions.
+        pattern = tuple(sorted((round(p, 4) for p in probs.values()), reverse=True))
+        self._maia_patterns[pattern] = self._maia_patterns.get(pattern, 0) + 1
+
         ordered = sorted(probs, key=lambda u: (-probs[u], u))
         significant = [u for u in ordered if probs[u] >= rep.min_reply_probability]
         dropped = len(ordered) - len(significant)
@@ -479,10 +823,16 @@ class _Generator:
             )
 
         # Cover the highest-probability replies until the coverage target or
-        # the slot limit is reached.
+        # the slot limit is reached. The theoretical reply (when present) is
+        # always selected first, regardless of its probability.
         selected: list[str] = []
         cumulative = 0.0
+        if theory_reply is not None:
+            selected.append(theory_reply)
+            cumulative = probs.get(theory_reply, 0.0)
         for uci in significant:
+            if uci == theory_reply:
+                continue
             if len(selected) >= rep.max_replies_per_node:
                 break
             if selected and cumulative >= rep.min_opponent_coverage:
@@ -491,9 +841,10 @@ class _Generator:
             cumulative += probs[uci]
 
         # Expand covered replies as children (budget permitting); replies that
-        # cannot be expanded are recorded as uncovered.
+        # cannot be expanded are recorded as uncovered. Reply children are
+        # always trainable player positions — they consume the learning budget.
         covered: list[str] = []
-        for index, uci in enumerate(selected):
+        for uci in selected:
             try:
                 move = chess.Move.from_uci(uci)
             except ValueError:
@@ -503,11 +854,7 @@ class _Generator:
                 continue
             child = board.copy(stack=True)
             child.push(move)
-            # The most likely reply continues the main line; the other
-            # covered replies are side lines.
-            child_key = self.add_node(
-                child, node.ply + 1, priority * probs[uci], on_mainline=(index == 0)
-            )
+            child_key = self.add_node(child, node.ply + 1, priority * probs[uci])
             if child_key is None:
                 node.budget_limited = True
                 self.notes.append(f"budget reached before reply {sans[uci]} at ply {node.ply}")
@@ -531,6 +878,14 @@ class _Generator:
         covered_set = set(covered)
         node.uncovered_replies = [reply_move(u) for u in significant if u not in covered_set]
 
+        # Main reply: the theoretical reply when present, otherwise the
+        # highest-probability covered reply. Phase 1 and _main_line follow
+        # this — never a silent Maia fallback when theory exists.
+        if theory_reply is not None and theory_reply in covered_set:
+            node.main_reply_uci = theory_reply
+        elif covered:
+            node.main_reply_uci = max(covered, key=lambda u: (probs.get(u, 0.0), u))
+
 
 # ---------------------------------------------------------------------------
 # Public API
@@ -543,7 +898,11 @@ def _main_line(
     root_key: str,
     player: chess.Color,
 ) -> tuple[list[str], list[tuple[str, chess.Board, RepertoireNode]]]:
-    """Follow main moves (player nodes) and most likely replies (opponent nodes).
+    """Follow main moves (player nodes) and main replies (opponent nodes).
+
+    At opponent nodes, follows ``main_reply_uci`` (theoretical reply when
+    present, otherwise highest-probability covered reply). Falls back to
+    highest probability for pre-1.6.0 reports without ``main_reply_uci``.
 
     Returns (SAN list, [(key, board_before, node)] for player-to-move nodes).
     """
@@ -569,9 +928,17 @@ def _main_line(
         else:
             if not node.replies:
                 break
-            best_reply = max(node.replies, key=lambda r: (r.probability or 0.0, r.uci))
-            san_line.append(best_reply.san)
-            move = chess.Move.from_uci(best_reply.uci)
+            if node.main_reply_uci is not None:
+                reply = next(
+                    (r for r in node.replies if r.uci == node.main_reply_uci),
+                    None,
+                )
+                if reply is None:
+                    break
+            else:
+                reply = max(node.replies, key=lambda r: (r.probability or 0.0, r.uci))
+            san_line.append(reply.san)
+            move = chess.Move.from_uci(reply.uci)
             if move not in board.legal_moves:
                 break
             board.push(move)
@@ -591,6 +958,9 @@ def generate_repertoire(
     history_eco: str | None = None,
     history_time_class: str | None = None,
     history_scan_games: int | None = None,
+    max_replies_per_node: int | None = None,
+    min_reach_probability: float | None = None,
+    max_phase2_duration_seconds: int | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> RepertoireReport:
     """Generate and store an optimized repertoire tree. Returns the report.
@@ -599,8 +969,27 @@ def generate_repertoire(
     White repertoire, Black for a Black repertoire). History filter overrides
     (``history_*``) default to the ``[repertoire]`` config values; pass
     ``""``/``"any"`` for ``history_time_class`` to disable the time filter.
+    ``max_replies_per_node`` / ``min_reach_probability`` /
+    ``max_phase2_duration_seconds`` override the shared config for this run
+    only (per-repertoire tuning without editing config.local.toml).
     """
     rep = config.repertoire
+    updates: dict[str, object] = {}
+    if max_replies_per_node is not None:
+        if max_replies_per_node < 1:
+            raise ValueError("max_replies_per_node must be >= 1")
+        updates["max_replies_per_node"] = max_replies_per_node
+    if min_reach_probability is not None:
+        if not 0.0 < min_reach_probability <= 1.0:
+            raise ValueError("min_reach_probability must be in (0, 1]")
+        updates["min_reach_probability"] = min_reach_probability
+    if max_phase2_duration_seconds is not None:
+        if max_phase2_duration_seconds < 0:
+            raise ValueError("max_phase2_duration_seconds must be >= 0")
+        updates["max_phase2_duration_seconds"] = max_phase2_duration_seconds
+    if updates:
+        rep = rep.model_copy(update=updates)
+        config = config.model_copy(update={"repertoire": rep})
     root_fen = root_fen or rep.root_fen
     if not root_fen:
         raise ValueError(
@@ -657,6 +1046,10 @@ def generate_repertoire(
         engine_id = ""
         with StockfishEngine(config.engine, conn) as sf, MaiaEngine(maia_cfg, conn) as maia:
             engine_id = sf.engine_id
+            theory = load_theory(db_path.parent / "repertoires" / f"{name}.source.pgn")
+            if theory:
+                log(f"theory: {len(theory)} positions indexed from {name}.source.pgn")
+                notes.append(f"Theory source: {len(theory)} positions from {name}.source.pgn")
             generator = _Generator(
                 config,
                 conn,
@@ -669,6 +1062,7 @@ def generate_repertoire(
                 notes=notes,
                 log=log,
                 prefs=load_preferences(db_path, name),
+                theory=theory,
             )
             root_key = generator.run(root_board)
             nodes = generator.nodes
@@ -732,6 +1126,16 @@ def generate_repertoire(
             and n.coverage is not None
             and not n.budget_limited
         ]
+        # Learning-budget accounting (schema 1.5.0).
+        trainable_positions = sum(
+            1 for n in nodes.values() if n.side_to_move == player_str and n.main_move is not None
+        )
+        covered_replies = sum(
+            len(n.replies) for n in nodes.values() if n.side_to_move == opponent_str
+        )
+        # Incomplete branches: covered replies demoted during pruning because
+        # their child player position was never expanded (budget/depth limit).
+        incomplete_branches = generator.incomplete_branch_count
         report = RepertoireReport(
             generated_at=datetime.now(tz=UTC).isoformat(),
             name=name,
@@ -741,6 +1145,9 @@ def generate_repertoire(
             max_depth_plies=max_depth,
             nodes=sorted(nodes.values(), key=lambda n: (n.ply, n.position_key)),
             total_positions=len(nodes),
+            trainable_positions=trainable_positions,
+            covered_replies=covered_replies,
+            incomplete_branches=incomplete_branches,
             main_line_san=main_line_san,
             min_coverage=(min(coverages) if coverages else None),
             avg_coverage=(round(sum(coverages) / len(coverages), 4) if coverages else None),

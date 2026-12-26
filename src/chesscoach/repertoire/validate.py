@@ -195,16 +195,22 @@ def validate_repertoire(config: AppConfig, db_path: Path, name: str) -> Repertoi
                 )
             )
 
+    # Budget check (schema 1.5.0): the learning budget counts unique
+    # TRAINABLE positions (player to move with a recommended move), not all
+    # nodes — opponent nodes are free. Fall back to total_positions for
+    # pre-1.5.0 reports that lack the trainable_positions field.
+    budget_consumed = (
+        report.trainable_positions if report.trainable_positions > 0 else report.total_positions
+    )
     budget_ok = (
-        report.total_positions <= report.budget_positions
-        and len(report.nodes) == report.total_positions
+        budget_consumed <= report.budget_positions and len(report.nodes) == report.total_positions
     )
     if not budget_ok:
         issues.append(
             ValidationIssue(
                 kind="budget_exceeded",
                 detail=(
-                    f"positions={report.total_positions} "
+                    f"trainable_positions={budget_consumed} "
                     f"budget={report.budget_positions} nodes={len(report.nodes)}"
                 ),
             )

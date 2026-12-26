@@ -111,3 +111,27 @@ def test_help_lists_repertoire_command(workspace: Path) -> None:
     assert payload_check.returncode == 0
     assert "--budget" in payload_check.stdout
     assert "--root-fen" in payload_check.stdout
+
+
+@pytest.mark.parametrize(
+    ("option", "value", "message"),
+    [
+        ("--max-replies-per-node", "0", "max_replies_per_node must be >= 1"),
+        ("--min-reach-probability", "0", "min_reach_probability must be in (0, 1]"),
+        ("--min-reach-probability", "1.5", "min_reach_probability must be in (0, 1]"),
+        (
+            "--max-phase2-duration-seconds",
+            "-1",
+            "max_phase2_duration_seconds must be >= 0",
+        ),
+    ],
+)
+def test_generate_rejects_invalid_overrides(
+    workspace: Path, option: str, value: str, message: str
+) -> None:
+    result = run_cli(
+        ["repertoire", "generate", "--root-fen", ROOT_FEN, option, value],
+        workspace,
+    )
+    assert result.returncode == 2
+    assert message in result.stdout + result.stderr

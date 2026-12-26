@@ -138,6 +138,19 @@ class RepertoireConfig(BaseModel):
     # Black reply coverage at each node.
     max_replies_per_node: int = 4
     min_reply_probability: float = 0.02
+    # Winning threshold: when the evaluation from the player's perspective
+    # reaches this centipawn value, the branch is considered won and expansion
+    # stops (avoids "engine punishment" lines where Maia replies become
+    # unrealistic and evaluations skyrocket). The main move is still recorded
+    # with a "winning" comment in the export.
+    winning_threshold_cp: int = 300
+    # Phase 2 stop criteria: stop expanding side branches when reach
+    # probability drops below this threshold (avoids spending budget on
+    # anecdotal variations). 0.01 = 1% chance of reaching the position.
+    min_reach_probability: float = 0.01
+    # Phase 2 max duration in seconds (0 = no limit). Safety valve to
+    # prevent unbounded generation time on large graphs.
+    max_phase2_duration_seconds: int = 300
     # Default root position for `repertoire generate` (empty = required via CLI).
     root_fen: str = ""
 

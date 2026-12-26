@@ -906,6 +906,21 @@ def repertoire_generate(
     history_scan_games: int | None = typer.Option(
         None, "--history-scan-games", help="Max own games scanned for history."
     ),
+    max_replies_per_node: int | None = typer.Option(
+        None,
+        "--max-replies-per-node",
+        help="Override repertoire.max_replies_per_node for this run only.",
+    ),
+    min_reach_probability: float | None = typer.Option(
+        None,
+        "--min-reach-probability",
+        help="Override repertoire.min_reach_probability for this run only.",
+    ),
+    max_phase2_duration_seconds: int | None = typer.Option(
+        None,
+        "--max-phase2-duration-seconds",
+        help="Override repertoire.max_phase2_duration_seconds for this run only.",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
     no_redact: bool = typer.Option(False, "--no-redact", help="Do not mask sensitive values."),
 ) -> None:
@@ -926,6 +941,9 @@ def repertoire_generate(
             history_eco=history_eco,
             history_time_class=history_time_class,
             history_scan_games=history_scan_games,
+            max_replies_per_node=max_replies_per_node,
+            min_reach_probability=min_reach_probability,
+            max_phase2_duration_seconds=max_phase2_duration_seconds,
             progress=lambda message: typer.echo(message, err=True),
         )
     except (ValueError, EngineUnavailableError) as exc:
@@ -936,8 +954,9 @@ def repertoire_generate(
         _emit(report, config, True, redact)
         return
     _echo(
-        f"repertoire {report.name!r} — {report.total_positions}/{report.budget_positions} "
-        f"positions, depth<= {report.max_depth_plies} plies",
+        f"repertoire {report.name!r} — {report.trainable_positions}/{report.budget_positions} "
+        f"trainable positions ({report.total_positions} total nodes), "
+        f"depth<= {report.max_depth_plies} plies",
         config,
         redact,
     )
@@ -948,7 +967,13 @@ def repertoire_generate(
         redact,
     )
     _echo("main line: " + " ".join(report.main_line_san), config, redact)
-    _echo(f"coverage: min={report.min_coverage} avg={report.avg_coverage}", config, redact)
+    _echo(
+        f"coverage: min={report.min_coverage} avg={report.avg_coverage} · "
+        f"covered replies={report.covered_replies} · "
+        f"incomplete branches={report.incomplete_branches}",
+        config,
+        redact,
+    )
     for entry in report.deep_validation:
         _echo(
             f"  deep {'OK' if entry.ok else 'FAIL'} {entry.main_move_san}: "
