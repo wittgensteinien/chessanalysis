@@ -30,6 +30,7 @@ from .srs import (
     CardDef,
     all_states,
     build_cards,
+    build_focus_rank,
     counts,
     pick_next_card,
     record_answer,
@@ -307,8 +308,9 @@ class _RepertoireCache:
         return [row["name"] for row in rows]
 
 
-def _make_handler(db_path: Path) -> type[BaseHTTPRequestHandler]:
+def _make_handler(db_path: Path, focus_main_line: bool = False) -> type[BaseHTTPRequestHandler]:
     cache = _RepertoireCache(db_path)
+    focus_ranks: dict[str, dict[str, int]] = {}
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "chesscoach-local/1.0"
@@ -404,7 +406,12 @@ def _make_handler(db_path: Path) -> type[BaseHTTPRequestHandler]:
             with session(db_path) as conn:
                 now = utcnow()
                 if path == "/api/state":
-                    card = pick_next_card(conn, rep_name, cards, now)
+                    focus_rank = None
+                    if focus_main_line:
+                        if rep_name not in focus_ranks:
+                            focus_ranks[rep_name] = build_focus_rank(report, cards)
+                        focus_rank = focus_ranks[rep_name]
+                    card = pick_next_card(conn, rep_name, cards, now, focus_rank=focus_rank)
                     if card is None:
                         self._send_json(
                             {
@@ -567,6 +574,7 @@ def serve_repertoire(
     host: str = "127.0.0.1",
     port: int = 8765,
     open_browser: bool = False,
+    focus_main_line: bool = False,
 ) -> None:
     """Run the local training server (blocking; Ctrl+C to stop)."""
     del config  # reserved for future server config section
@@ -578,13 +586,15 @@ def serve_repertoire(
             f"repertoire {name!r} has no trainable positions "
             f"({report.player_color}-to-move nodes with a main move)"
         )
-    handler = _make_handler(db_path)
+    handler = _make_handler(db_path, focus_main_line=focus_main_line)
     try:
         httpd = ThreadingHTTPServer((host, port), handler)
     except OSError as exc:
         raise ValueError(f"cannot bind {host}:{port}: {exc}") from None
     url = f"http://{host}:{port}/?name={name}"
     print(f"chesscoach serve — repertoire {name!r}: {len(cards)} trainable cards")
+    if focus_main_line:
+        print("focus-main-line: new cards served main line first, then probable early deviations")
     print(f"LOCAL ONLY — {url}")
     print("no auth: do not expose on a non-loopback interface. Ctrl+C to stop.")
     if open_browser:

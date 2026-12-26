@@ -19,9 +19,13 @@ spaced-repetition loop — not a validated learning-science model.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+import chess
+
+from .opponent import position_key
 from .schemas import RepertoireReport
 
 DEFAULT_EASE = 2.5
@@ -191,10 +195,19 @@ def counts(
 
 
 def pick_next_card(
-    conn: sqlite3.Connection, name: str, cards: list[CardDef], now: datetime
+    conn: sqlite3.Connection,
+    name: str,
+    cards: list[CardDef],
+    now: datetime,
+    focus_rank: Mapping[str, int] | None = None,
 ) -> CardDef | None:
     """Pick the next card: due first (oldest due), then new (highest priority),
-    else the earliest-due card (review ahead of schedule)."""
+    else the earliest-due card (review ahead of schedule).
+
+    ``focus_rank`` (see :func:`build_focus_rank`) reorders only the NEW cards:
+    main line first, then probable early deviations, then the rest by priority.
+    Due cards always keep the SM-2 schedule order.
+    """
     if not cards:
         return None
     states = all_states(conn, name)
@@ -204,11 +217,105 @@ def pick_next_card(
         return due[0]
     new = [c for c in cards if c.position_key not in states]
     if new:
-        new.sort(key=lambda c: (-c.priority, c.ply))
+        if focus_rank:
+            new.sort(
+                key=lambda c: (
+                    focus_rank.get(c.position_key, _UNFOCUSED_RANK),
+                    -c.priority,
+                    c.ply,
+                )
+            )
+        else:
+            new.sort(key=lambda c: (-c.priority, c.ply))
         return new[0]
     ahead = list(cards)
     ahead.sort(key=lambda c: (states[c.position_key].due, -c.priority))
     return ahead[0]
+
+
+FOCUS_EARLY_MAX_PLY = 9
+"""Opponent nodes up to this ply count as « early » for --focus-main-line."""
+
+FOCUS_DEV_TOP_N = 2
+"""Top-N non-main covered replies per early opponent node = probable deviations."""
+
+_UNFOCUSED_RANK = 10**9
+
+
+def build_focus_rank(report: RepertoireReport, cards: list[CardDef]) -> dict[str, int]:
+    """Ordering rank for ``serve --focus-main-line`` (NEW cards only).
+
+    Tier 1: the repertoire main line (``report.main_line_san`` replayed from the
+    root), player cards ordered by ply. Tier 2: the recommended response to the
+    top probable early deviations — at each main-line opponent node up to
+    ``FOCUS_EARLY_MAX_PLY``, the ``FOCUS_DEV_TOP_N`` covered non-main replies with
+    the highest encounter probability. Everything else keeps the default
+    priority order. Due cards are never reordered (SM-2 stays authoritative).
+
+    Returns ``position_key -> rank`` (lower = served earlier among new cards).
+    """
+    card_keys = {c.position_key for c in cards}
+    nodes = {n.position_key: n for n in report.nodes}
+    player_white = report.player_color == "white"
+
+    # Replay the main line once: positions[ply] = board before main_line_san[ply].
+    board = chess.Board(report.root_fen)
+    positions: list[tuple[int, str, chess.Board]] = [
+        (0, position_key(board), board.copy(stack=False))
+    ]
+    for san in report.main_line_san:
+        move = next((m for m in board.legal_moves if board.san(m) == san), None)
+        if move is None:
+            break  # data drift between report and root FEN: stop gracefully
+        board.push(move)
+        positions.append((len(positions), position_key(board), board.copy(stack=False)))
+
+    rank: dict[str, int] = {}
+    next_rank = 0
+    # Tier 1 — main-line player cards, by ply.
+    main_keys = {key for _, key, _ in positions}
+    for card in sorted((c for c in cards if c.position_key in main_keys), key=lambda c: c.ply):
+        if card.position_key not in rank:
+            rank[card.position_key] = next_rank
+            next_rank += 1
+    # Tier 2 — recommended responses to probable early deviations.
+    devs: list[tuple[int, float, str]] = []
+    for ply, key, pos_board in positions:
+        if ply > FOCUS_EARLY_MAX_PLY:
+            continue
+        node = nodes.get(key)
+        if node is None or not node.replies:
+            continue
+        is_opponent = (pos_board.turn == chess.WHITE) != player_white
+        if not is_opponent:
+            continue
+        # The main reply is the move the main line plays from this position.
+        main_uci = node.main_reply_uci
+        if ply < len(report.main_line_san):
+            san = report.main_line_san[ply]
+            mv = next((m for m in pos_board.legal_moves if pos_board.san(m) == san), None)
+            if mv is not None:
+                main_uci = mv.uci()
+        alts = [r for r in node.replies if r.uci != main_uci]
+        alts.sort(key=lambda r: (-(r.probability or 0.0), r.uci))
+        for reply in alts[:FOCUS_DEV_TOP_N]:
+            try:
+                mv = chess.Move.from_uci(reply.uci)
+            except ValueError:
+                continue
+            if mv not in pos_board.legal_moves:
+                continue
+            child = pos_board.copy(stack=False)
+            child.push(mv)
+            child_key = position_key(child)
+            if child_key in card_keys and child_key not in rank:
+                devs.append((ply, -(reply.probability or 0.0), child_key))
+    devs.sort()
+    for _, _, child_key in devs:
+        if child_key not in rank:
+            rank[child_key] = next_rank
+            next_rank += 1
+    return rank
 
 
 def utcnow() -> datetime:

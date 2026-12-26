@@ -1160,6 +1160,13 @@ def serve(
     open_browser: bool = typer.Option(
         False, "--open", help="Open the training page in the default browser."
     ),
+    focus_main_line: bool = typer.Option(
+        False,
+        "--focus-main-line",
+        help="Serve NEW cards main line first (ply order), then the recommended "
+        "responses to the top probable early deviations, then the rest by priority. "
+        "Due cards keep the SM-2 schedule order.",
+    ),
     no_redact: bool = typer.Option(False, "--no-redact", help="Do not mask sensitive values."),
 ) -> None:
     """Local web UI for spaced-repetition training (loopback only, no LLM)."""
@@ -1175,6 +1182,7 @@ def serve(
             host=host,
             port=port,
             open_browser=open_browser,
+            focus_main_line=focus_main_line,
         )
     except ValueError as exc:
         _echo(f"error: {exc}", config, redact)

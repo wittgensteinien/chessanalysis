@@ -26,6 +26,9 @@ K0 = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -"
 K1 = "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq -"
 K2 = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq -"
 K3 = "rnbqk1nr/pppp1ppp/8/2b1p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq -"
+# Focus fixture: deeper main-line positions (ply 3-4).
+K4 = "r1bqkbnr/pppp1ppp/2n5/4p3/3PP3/5N2/PPP2PPP/RNBQKB1R b KQkq -"
+K5 = "r1bqkb1r/pppp1ppp/2n2n2/4p3/3PP3/5N2/PPP2PPP/RNBQKB1R w KQkq -"
 
 # Black repertoire fixture: root after 1.e4 (Black to move = repertoire owner).
 ROOT_FEN_B = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
@@ -249,11 +252,16 @@ def workspace(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _start_server(workspace: Path, port: int, name: str = "test-rep") -> subprocess.Popen[str]:
+def _start_server(
+    workspace: Path, port: int, name: str = "test-rep", extra_args: list[str] | None = None
+) -> subprocess.Popen[str]:
     env = dict(os.environ)
     env["CHESSCOACH_CONFIG"] = str(workspace / "config.local.toml")
+    cmd = [sys.executable, "-m", "chesscoach", "serve", "--name", name, "--port", str(port)]
+    if extra_args:
+        cmd.extend(extra_args)
     proc = subprocess.Popen(
-        [sys.executable, "-m", "chesscoach", "serve", "--name", name, "--port", str(port)],
+        cmd,
         cwd=workspace,
         env=env,
         stdout=subprocess.PIPE,
@@ -563,3 +571,168 @@ def test_server_black_repertoire_flow(workspace: Path) -> None:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+
+def _payload_focus() -> str:
+    """Synthetic repertoire where a deviation card OUTRANKS a deep main-line card
+    by priority — the exact situation `--focus-main-line` must reorder.
+
+    Main line: Nf3 Nc6 d4 Nf6 Nc3 (cards K0 ply0, K2 ply2, K5 ply4).
+    Deviation: 1...Bc5 at the ply-1 opponent node -> response card K3 (ply2),
+    priority 0.6 > K2's 0.3 and K5's 0.05.
+    Default new-card order: K0, K3, K2, K5. Focus order: K0, K2, K5, K3.
+    """
+    report = {
+        "schema_version": "1.4.0",
+        "generated_at": "2026-01-01T00:00:00+00:00",
+        "name": "test-rep-focus",
+        "root_fen": ROOT_FEN,
+        "player_color": "white",
+        "budget_positions": 6,
+        "max_depth_plies": 4,
+        "total_positions": 6,
+        "main_line_san": ["Nf3", "Nc6", "d4", "Nf6", "Nc3"],
+        "nodes": [
+            {
+                "position_key": K0,
+                "fen": ROOT_FEN,
+                "ply": 0,
+                "side_to_move": "white",
+                "priority": 1.0,
+                "expanded": True,
+                "main_move": {"uci": "g1f3", "san": "Nf3", "probability": 1.0, "eval_cp": 30},
+                "children": [K1],
+            },
+            {
+                "position_key": K1,
+                "fen": K1 + " 1 2",
+                "ply": 1,
+                "side_to_move": "black",
+                "priority": 1.0,
+                "expanded": True,
+                "replies": [
+                    {"uci": "b8c6", "san": "Nc6", "probability": 0.8, "source": "blend"},
+                    {"uci": "f8c5", "san": "Bc5", "probability": 0.2, "source": "blend"},
+                ],
+                "main_reply_uci": "b8c6",
+                "coverage": 1.0,
+                "children": [K2, K3],
+            },
+            {
+                "position_key": K2,
+                "fen": K2 + " 2 3",
+                "ply": 2,
+                "side_to_move": "white",
+                "priority": 0.3,
+                "expanded": True,
+                "main_move": {"uci": "d2d4", "san": "d4", "eval_cp": 32},
+                "children": [K4],
+            },
+            {
+                "position_key": K3,
+                "fen": K3 + " 2 3",
+                "ply": 2,
+                "side_to_move": "white",
+                "priority": 0.6,
+                "expanded": True,
+                "main_move": {"uci": "d2d3", "san": "d3", "eval_cp": 25},
+                "children": [],
+            },
+            {
+                "position_key": K4,
+                "fen": K4 + " 0 3",
+                "ply": 3,
+                "side_to_move": "black",
+                "priority": 0.3,
+                "expanded": True,
+                "replies": [
+                    {"uci": "g8f6", "san": "Nf6", "probability": 0.9, "source": "blend"},
+                ],
+                "main_reply_uci": "g8f6",
+                "coverage": 0.9,
+                "children": [K5],
+            },
+            {
+                "position_key": K5,
+                "fen": K5 + " 1 4",
+                "ply": 4,
+                "side_to_move": "white",
+                "priority": 0.05,
+                "expanded": True,
+                "main_move": {"uci": "b1c3", "san": "Nc3", "eval_cp": 28},
+                "children": [],
+            },
+        ],
+        "notes": [],
+    }
+    return json.dumps(report)
+
+
+def test_server_focus_main_line_order(workspace: Path) -> None:
+    """`--focus-main-line`: NEW cards served main line first (ply order), then the
+    recommended responses to probable early deviations, then the rest by priority.
+    Without the flag the pure priority order applies."""
+    # Kept out of the shared workspace fixture: test_server_srs_flow asserts the
+    # exact repertoire list.
+    conn = sqlite3.connect(workspace / "data" / "chesscoach.db")
+    conn.execute(
+        "INSERT INTO repertoires (name, root_fen, budget_positions, max_depth_plies,"
+        " payload, created_at) VALUES (?,?,?,?,?,?)",
+        ("test-rep-focus", ROOT_FEN, 6, 4, _payload_focus(), "2026-01-01T00:00:00+00:00"),
+    )
+    conn.commit()
+    conn.close()
+
+    def next_key(base: str) -> str:
+        state = httpx.get(base + "/api/state?name=test-rep-focus", timeout=5).json()
+        assert state["done"] is False, state
+        key: object = state["card"]["position_key"]
+        assert isinstance(key, str)
+        return key
+
+    def answer(base: str, key: str, move: str) -> None:
+        r = httpx.post(
+            base + "/api/answer",
+            json={"name": "test-rep-focus", "position_key": key, "move": move},
+            timeout=5,
+        ).json()
+        assert r["correct"] is True, r
+
+    def stop(proc: subprocess.Popen[str]) -> None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+    # -- default: pure priority order (deviation K3 before main-line K2/K5) -----
+    port = _free_port()
+    proc = _start_server(workspace, port, name="test-rep-focus")
+    base = f"http://127.0.0.1:{port}"
+    try:
+        assert next_key(base) == K0
+        answer(base, K0, "g1f3")
+        assert next_key(base) == K3  # 0.6 > 0.3: deviation outranks deep main line
+        answer(base, K3, "d2d3")
+        assert next_key(base) == K2
+        answer(base, K2, "d2d4")
+        assert next_key(base) == K5
+    finally:
+        stop(proc)
+
+    # -- focus: main line first, then the probable early deviation --------------
+    port2 = _free_port()
+    proc2 = _start_server(workspace, port2, name="test-rep-focus", extra_args=["--focus-main-line"])
+    base2 = f"http://127.0.0.1:{port2}"
+    try:
+        reset = httpx.post(base2 + "/api/reset", json={"name": "test-rep-focus"}, timeout=5).json()
+        assert reset["reset"] == 3  # K0, K3, K2 answered in the default flow above
+        assert next_key(base2) == K0
+        answer(base2, K0, "g1f3")
+        assert next_key(base2) == K2  # main line before the higher-priority deviation
+        answer(base2, K2, "d2d4")
+        assert next_key(base2) == K5  # deep main-line card still before the deviation
+        answer(base2, K5, "b1c3")
+        assert next_key(base2) == K3  # probable early deviation (1...Bc5) comes last
+    finally:
+        stop(proc2)
