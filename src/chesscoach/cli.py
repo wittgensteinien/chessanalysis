@@ -921,6 +921,21 @@ def repertoire_generate(
         "--max-phase2-duration-seconds",
         help="Override repertoire.max_phase2_duration_seconds for this run only.",
     ),
+    reach_first: bool | None = typer.Option(
+        None,
+        "--reach-first/--no-reach-first",
+        help="Cover opponent replies by cumulative reach (default: config value).",
+    ),
+    min_history_cover: int | None = typer.Option(
+        None,
+        "--min-history-cover",
+        help="Empirical floor: always cover replies faced >= N times (0 disables).",
+    ),
+    history_prior_strength: float | None = typer.Option(
+        None,
+        "--history-prior-strength",
+        help="Bayesian shrinkage strength k for opponent history weight (0 disables).",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
     no_redact: bool = typer.Option(False, "--no-redact", help="Do not mask sensitive values."),
 ) -> None:
@@ -944,6 +959,9 @@ def repertoire_generate(
             max_replies_per_node=max_replies_per_node,
             min_reach_probability=min_reach_probability,
             max_phase2_duration_seconds=max_phase2_duration_seconds,
+            reach_first=reach_first,
+            min_history_count_to_cover=min_history_cover,
+            history_prior_strength=history_prior_strength,
             progress=lambda message: typer.echo(message, err=True),
         )
     except (ValueError, EngineUnavailableError) as exc:
@@ -1144,6 +1162,98 @@ def repertoire_show(
                 config,
                 redact,
             )
+
+
+@repertoire_app.command("audit")
+def repertoire_audit(
+    ctx: typer.Context,
+    name: str = typer.Option("default", "--name", help="Repertoire name."),
+    time_class: str | None = typer.Option(
+        None,
+        "--time-class",
+        help="Time class filter (bullet/blitz/rapid/daily, or 'any').",
+    ),
+    scan_games: int | None = typer.Option(None, "--scan-games", help="Max recent games scanned."),
+    top: int = typer.Option(12, "--top", help="Top uncovered exits / deviations to show."),
+    json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
+    no_redact: bool = typer.Option(False, "--no-redact", help="Do not mask sensitive values."),
+) -> None:
+    """Audit a stored repertoire against real imported games and model InBook."""
+    from .repertoire import audit_repertoire
+
+    config, _ = _load(ctx)
+    redact = not no_redact
+    try:
+        report = audit_repertoire(
+            config,
+            db_path_for(_data_dir(config)),
+            name,
+            time_class=time_class,
+            scan_games=scan_games,
+            top_n=max(1, top),
+        )
+    except ValueError as exc:
+        _echo(f"error: {exc}", config, redact)
+        raise typer.Exit(code=2) from None
+
+    if json_output:
+        _emit(report, config, True, redact)
+        return
+    _echo(
+        f"audit {report.repertoire_name!r} ({report.player_color}) — "
+        f"{report.trainable_positions} cards, {report.total_positions} positions, "
+        f"{report.incomplete_branches} incomplete branches",
+        config,
+        redact,
+    )
+    _echo(
+        f"games reaching root: {report.games_reaching_root} (scanned {report.games_scanned}, "
+        f"time_class={report.time_class_filter or 'any'}) · "
+        f"opp_uncovered={report.exits_opponent_uncovered} · "
+        f"own_deviated={report.exits_player_deviated} · "
+        f"stayed={report.stayed_in_book}",
+        config,
+        redact,
+    )
+    for d in report.depths:
+        g_str = (
+            f"{d.history_global_rate * 100:.1f}%" if d.history_global_rate is not None else "n/a"
+        )
+        c_str = (
+            f"{d.history_conditional_rate * 100:.1f}% "
+            f"({d.history_conditional_count}/{d.history_conditional_total})"
+            if d.history_conditional_rate is not None
+            else "n/a"
+        )
+        _echo(
+            f"  ply {d.plies:<2}: InBook_model={d.inbook_model:.4f} | "
+            f"InBook_history global={g_str} cond={c_str}",
+            config,
+            redact,
+        )
+    if report.top_uncovered_exits:
+        _echo("top uncovered opponent exits (by losses, then games):", config, redact)
+        for ex in report.top_uncovered_exits:
+            pct = f"{ex.score_rate * 100:4.0f}%"
+            _echo(
+                f"  {ex.games:3d}g (W{ex.wins}/D{ex.draws}/L{ex.losses}, {pct}) "
+                f"ply={ex.ply:<2} after [{ex.context_san}] -> {ex.move_san}",
+                config,
+                redact,
+            )
+    if report.low_reach_cards:
+        _echo(
+            f"ultra-low-reach cards (priority < 0.001, 0 games): {len(report.low_reach_cards)} "
+            + ", ".join(f"{c.move_san}(p{c.ply})" for c in report.low_reach_cards[:10]),
+            config,
+            redact,
+        )
+    _echo(
+        f"high-reach zero-coverage opponent leaves (priority >= 0.02): "
+        f"{report.high_reach_zero_coverage_leaves}",
+        config,
+        redact,
+    )
 
 
 # ---------------------------------------------------------------------------

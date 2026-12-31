@@ -70,17 +70,20 @@ uv run chesscoach weaknesses --json
 uv run chesscoach position predict --fen "<FEN>" --elo 1500 --json
 uv run chesscoach opponent --fen "<FEN>" --elo 1500 --json
 
-# Repertoire generation
+# Repertoire generation, validation, real-game audit and export
 # Public course examples: Blitzstream's easy Scotch (White) and easy
 # Scandinavian (Black).
 uv run chesscoach repertoire generate --name scotch \
   --root-fen "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2" \
-  --budget 50 --json
+  --budget 60 --depth 16 --min-reach-probability 0.015 --reach-first --json
 uv run chesscoach repertoire generate --name scandinavian-black \
   --root-fen "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1" \
   --history-eco "B01" --history-time-class blitz --history-scan-games 800
 uv run chesscoach repertoire validate --name scotch --json
+uv run chesscoach repertoire audit --name scotch --time-class blitz
+uv run chesscoach repertoire audit --name scotch --json
 uv run chesscoach repertoire export --name scotch --out data/repertoires/scotch.pgn
+uv run chesscoach repertoire export --name scotch --out data/repertoires/scotch-notes.pgn --notes
 uv run chesscoach repertoire show --name scotch --json
 
 # Local spaced-repetition training
@@ -94,12 +97,42 @@ uv run chesscoach privacy-check
 uv run chesscoach privacy-check --staged
 ```
 
-`repertoire generate` also accepts `--max-replies-per-node`,
-`--min-reach-probability` and `--max-phase2-duration-seconds` for per-run
-tuning. A local `data/repertoires/<name>.source.pgn` can define theoretical
-moves for both sides. Each position must have one unambiguous theoretical move;
-conflicting variations are rejected. The source must end at a player move so
-every covered opponent reply has a subsequent player response.
+`repertoire generate` supports per-run tuning via `--max-replies-per-node`,
+`--min-reach-probability`, `--max-phase2-duration-seconds`,
+`--reach-first/--no-reach-first`, `--min-history-cover` and
+`--history-prior-strength`.
+
+### Unified repertoire workflow
+
+The recommended workflow works across both new openings (cold-start) and
+established openings with rich game history:
+
+1. **Reach-first expansion with Bayesian history shrinkage.** Opponent replies
+   are selected by cumulative reach (`R_child >= min_reach_probability`,
+   summing transpositions) rather than stopping at a fixed local coverage cap.
+   Personal history weight scales smoothly with sample size
+   (`w_hist * n / (n + k)`) so 1-game samples cannot distort Maia rankings.
+   Use `min_reach_probability = 0.01–0.015` (depth 14–20) for broad early-game
+   foundations, and lower it to `0.004–0.005` (depth 20–24) for deep
+   sub-variation modules starting at move 6–8 where little personal history exists.
+2. **Empirical floor.** Any opponent reply actually encountered repeatedly in
+   your imported games (`min_history_count_to_cover`, default 3; or
+   `min_loss_history_count`, default 2 when your score is below 50%) is
+   guaranteed to be covered.
+3. **Multi-variation theory skeleton (`<name>.source.pgn`).** Place an optional
+   local PGN at `data/repertoires/<name>.source.pgn`. Player positions must
+   have one unambiguous move (conflicting player moves are rejected), while
+   opponent positions can declare **multiple variations** (`must_cover`): the
+   first variation defines the primary main line (which must end at a player
+   move), and every side variation is guaranteed to be covered even at low
+   initial history.
+4. **Tactical conversion guard.** Winning branches (`winning_threshold_cp`) do
+   not stop mid-sacrifice or while the opponent still has forcing checks; they
+   continue until material is settled.
+5. **Audit against real games.** Run `uv run chesscoach repertoire audit --name <name>`
+   after playing new games to compare model `InBook(4/8/12/16)` against
+   empirical `InBook_history`, spot ultra-low-reach tunnels and list the top
+   uncovered opponent exits ranked by losses.
 
 `repertoire export` writes a clean training tree by default: covered replies
 with a recommended response only. Use `--full` to include alternative moves and

@@ -48,7 +48,7 @@ def workspace(tmp_path: Path) -> Path:
 def test_repertoire_help_lists_subcommands(workspace: Path) -> None:
     result = run_cli(["repertoire", "--help"], workspace)
     assert result.returncode == 0
-    for command in ("generate", "validate", "export", "show"):
+    for command in ("generate", "validate", "export", "show", "audit"):
         assert command in result.stdout
 
 
@@ -124,6 +124,8 @@ def test_help_lists_repertoire_command(workspace: Path) -> None:
             "-1",
             "max_phase2_duration_seconds must be >= 0",
         ),
+        ("--min-history-cover", "-1", "min_history_count_to_cover must be >= 0"),
+        ("--history-prior-strength", "-1", "history_prior_strength must be >= 0"),
     ],
 )
 def test_generate_rejects_invalid_overrides(
@@ -135,3 +137,155 @@ def test_generate_rejects_invalid_overrides(
     )
     assert result.returncode == 2
     assert message in result.stdout + result.stderr
+
+
+def test_audit_missing_repertoire_exits_2(workspace: Path) -> None:
+    result = run_cli(["repertoire", "audit", "--name", "nothing"], workspace)
+    assert result.returncode == 2
+    assert "no stored repertoire" in result.stdout + result.stderr
+
+
+def test_audit_synthetic_repertoire_and_games_e2e(workspace: Path) -> None:
+    """Offline E2E test of `repertoire audit --json` on synthetic data."""
+    import json
+
+    import chess
+
+    from chesscoach.db import connect, init_db
+    from chesscoach.opponent import position_key
+    from chesscoach.schemas import RepertoireMove, RepertoireNode, RepertoireReport
+
+    (workspace / "data").mkdir(exist_ok=True)
+    db_path = workspace / "data" / "chesscoach.db"
+    conn = connect(db_path)
+    init_db(conn)
+
+    # Synthetic 3-node repertoire after 1.e4 e5: 2.Nf3, covering only 2...Nc6 (p=0.7) -> 3.Bb5.
+    b0 = chess.Board(ROOT_FEN)
+    b1 = b0.copy()
+    b1.push_san("Nf3")
+    b2 = b1.copy()
+    b2.push_san("Nc6")
+    b3 = b2.copy()
+    b3.push_san("Bb5")
+
+    k0, k1, k2, k3 = position_key(b0), position_key(b1), position_key(b2), position_key(b3)
+    report = RepertoireReport(
+        generated_at="2026-01-01T00:00:00+00:00",
+        name="audit-test",
+        root_fen=ROOT_FEN,
+        player_color="white",
+        budget_positions=10,
+        max_depth_plies=4,
+        nodes=[
+            RepertoireNode(
+                position_key=k0,
+                fen=b0.fen(),
+                ply=0,
+                side_to_move="white",
+                priority=1.0,
+                expanded=True,
+                main_move=RepertoireMove(uci="g1f3", san="Nf3", probability=1.0, eval_cp=25),
+                children=[k1],
+            ),
+            RepertoireNode(
+                position_key=k1,
+                fen=b1.fen(),
+                ply=1,
+                side_to_move="black",
+                priority=1.0,
+                expanded=True,
+                replies=[RepertoireMove(uci="b8c6", san="Nc6", probability=0.7)],
+                uncovered_replies=[RepertoireMove(uci="g8f6", san="Nf6", probability=0.3)],
+                main_reply_uci="b8c6",
+                coverage=0.7,
+                children=[k2],
+            ),
+            RepertoireNode(
+                position_key=k2,
+                fen=b2.fen(),
+                ply=2,
+                side_to_move="white",
+                priority=0.0005,
+                expanded=True,
+                main_move=RepertoireMove(
+                    uci="f1b5", san="Bb5", probability=1.0, eval_cp=30, hist_count=0
+                ),
+                children=[k3],
+            ),
+            RepertoireNode(
+                position_key=k3,
+                fen=b3.fen(),
+                ply=3,
+                side_to_move="black",
+                priority=0.0005,
+                expanded=True,
+            ),
+        ],
+        total_positions=4,
+        trainable_positions=2,
+        covered_replies=1,
+        incomplete_branches=0,
+        main_line_san=["Nf3", "Nc6", "Bb5"],
+        engine="synthetic",
+        maia_elo=1600,
+    )
+    conn.execute(
+        "INSERT INTO repertoires (name, root_fen, budget_positions, max_depth_plies,"
+        " payload, created_at) VALUES (?,?,?,?,?,?)",
+        ("audit-test", ROOT_FEN, 10, 4, report.model_dump_json(), report.generated_at),
+    )
+
+    # Insert 2 synthetic games: one hitting uncovered 2...Nf6 (loss), one deviating 2.Nc3 (win).
+    games = [
+        ("g1", "1. e4 e5 2. Nf3 Nf6 3. Nxe5 d6 4. Nf3 Nxe4 *", "0-1", "loss"),
+        ("g2", "1. e4 e5 2. Nc3 Nc6 3. Nf3 Nf6 *", "1-0", "win"),
+    ]
+    for gid, pgn_text, result, p_res in games:
+        conn.execute(
+            "INSERT INTO games (site, external_id, url, played_at, year, month,"
+            " time_class, time_control, rated, game_type, white_username,"
+            " black_username, white_rating, black_rating, result, eco, opening,"
+            " player_color, player_result, pgn, raw_json, created_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "synthetic",
+                gid,
+                "",
+                "2026-01-10T10:00:00Z",
+                2026,
+                1,
+                "rapid",
+                "600",
+                1,
+                "chess",
+                "e2e_player",
+                "opponent_x",
+                1600,
+                1600,
+                result,
+                "C42",
+                "Petrov",
+                "white",
+                p_res,
+                pgn_text,
+                "{}",
+                "2026-01-10T10:00:00Z",
+            ),
+        )
+    conn.commit()
+    conn.close()
+
+    res = run_cli(["repertoire", "audit", "--name", "audit-test", "--json"], workspace)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "e2e_player" not in res.stdout
+    assert "opponent_x" not in res.stdout
+    payload = json.loads(res.stdout)
+    assert payload["games_reaching_root"] == 2
+    assert payload["exits_opponent_uncovered"] == 1
+    assert payload["exits_player_deviated"] == 1
+    assert payload["top_uncovered_exits"][0]["move_san"] == "Nf6"
+    assert payload["top_uncovered_exits"][0]["losses"] == 1
+    assert payload["top_player_deviations"][0]["played_san"] == "Nc3"
+    assert len(payload["low_reach_cards"]) == 1
+    assert payload["low_reach_cards"][0]["move_san"] == "Bb5"

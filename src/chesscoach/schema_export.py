@@ -16,6 +16,7 @@ from .schemas import (
     OpponentReplyReport,
     PositionAnalysis,
     PrivacyReport,
+    RepertoireAuditReport,
     RepertoireReport,
     RepertoireValidationReport,
     StatsReport,
@@ -36,6 +37,7 @@ MODELS: dict[str, type[BaseModel]] = {
     "opponent-reply-report": OpponentReplyReport,
     "repertoire-report": RepertoireReport,
     "repertoire-validation-report": RepertoireValidationReport,
+    "repertoire-audit-report": RepertoireAuditReport,
 }
 
 

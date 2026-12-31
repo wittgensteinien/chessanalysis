@@ -73,6 +73,12 @@ temperature = 0.0        # 0 = argmax bestmove (deterministic)
 # Defaults favor personal history (own opponents' reactions).
 weight_maia = 0.4
 weight_history = 0.6
+# Bayesian shrinkage strength for personal history weight when Maia is also
+# present: effective_w_hist = weight_history * n / (n + history_prior_strength).
+# Prevents 1-game samples from dominating the probability blend. 0 disables.
+history_prior_strength = 10.0
+# Geometric rank-decay factor in (0, 1] for Maia candidate ordering.
+maia_rank_decay = 0.65
 history_scan_games = 200
 history_ply_limit = 20
 
@@ -102,10 +108,17 @@ history_ply_limit = 20
 expansion_tier = "standard"
 validation_tier = "deep"
 validate_mainline_deep = true
+validate_theory_deep = false  # opt-in deep check of non-mainline theory moves
 # Opponent reply coverage at each node.
+# Reach-first mode covers replies whose cumulative reach (summing transpositions)
+# meets min_reach_probability, without stopping early at min_opponent_coverage.
+# Empirical floors guarantee coverage of replies faced repeatedly in your games.
+reach_first = true
 max_replies_per_node = 4
 min_reply_probability = 0.02
-# Stop a branch when its evaluation is already winning for the player.
+min_history_count_to_cover = 3  # always cover replies faced >= N times (0 = off)
+min_loss_history_count = 2      # always cover replies faced >= N times with score < 50% (0 = off)
+# Stop a branch when its evaluation is winning AND material is settled.
 winning_threshold_cp = 300
 # Phase 2 side-branch limits: minimum reach probability and duration safety valve.
 min_reach_probability = 0.01

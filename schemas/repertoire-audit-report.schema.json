@@ -1,0 +1,338 @@
+{
+  "$defs": {
+    "AuditDeviationEntry": {
+      "description": "A position where the player deviated from their own repertoire.",
+      "properties": {
+        "ply": {
+          "title": "Ply",
+          "type": "integer"
+        },
+        "context_san": {
+          "title": "Context San",
+          "type": "string"
+        },
+        "played_san": {
+          "title": "Played San",
+          "type": "string"
+        },
+        "recommended_san": {
+          "title": "Recommended San",
+          "type": "string"
+        },
+        "position_key": {
+          "title": "Position Key",
+          "type": "string"
+        },
+        "games": {
+          "title": "Games",
+          "type": "integer"
+        },
+        "wins": {
+          "title": "Wins",
+          "type": "integer"
+        },
+        "draws": {
+          "title": "Draws",
+          "type": "integer"
+        },
+        "losses": {
+          "title": "Losses",
+          "type": "integer"
+        },
+        "score_rate": {
+          "title": "Score Rate",
+          "type": "number"
+        }
+      },
+      "required": [
+        "ply",
+        "context_san",
+        "played_san",
+        "recommended_san",
+        "position_key",
+        "games",
+        "wins",
+        "draws",
+        "losses",
+        "score_rate"
+      ],
+      "title": "AuditDeviationEntry",
+      "type": "object"
+    },
+    "AuditExitEntry": {
+      "description": "An uncovered opponent reply observed in real games.",
+      "properties": {
+        "ply": {
+          "title": "Ply",
+          "type": "integer"
+        },
+        "context_san": {
+          "title": "Context San",
+          "type": "string"
+        },
+        "move_san": {
+          "title": "Move San",
+          "type": "string"
+        },
+        "position_key": {
+          "title": "Position Key",
+          "type": "string"
+        },
+        "games": {
+          "title": "Games",
+          "type": "integer"
+        },
+        "wins": {
+          "title": "Wins",
+          "type": "integer"
+        },
+        "draws": {
+          "title": "Draws",
+          "type": "integer"
+        },
+        "losses": {
+          "title": "Losses",
+          "type": "integer"
+        },
+        "score_rate": {
+          "title": "Score Rate",
+          "type": "number"
+        },
+        "in_uncovered_replies": {
+          "default": false,
+          "title": "In Uncovered Replies",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ply",
+        "context_san",
+        "move_san",
+        "position_key",
+        "games",
+        "wins",
+        "draws",
+        "losses",
+        "score_rate"
+      ],
+      "title": "AuditExitEntry",
+      "type": "object"
+    },
+    "InBookDepthMetric": {
+      "description": "Probability / empirical rate of staying in the repertoire at ply N.",
+      "properties": {
+        "plies": {
+          "title": "Plies",
+          "type": "integer"
+        },
+        "inbook_model": {
+          "title": "Inbook Model",
+          "type": "number"
+        },
+        "history_global_count": {
+          "default": 0,
+          "title": "History Global Count",
+          "type": "integer"
+        },
+        "history_global_rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "History Global Rate"
+        },
+        "history_conditional_count": {
+          "default": 0,
+          "title": "History Conditional Count",
+          "type": "integer"
+        },
+        "history_conditional_total": {
+          "default": 0,
+          "title": "History Conditional Total",
+          "type": "integer"
+        },
+        "history_conditional_rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "History Conditional Rate"
+        }
+      },
+      "required": [
+        "plies",
+        "inbook_model"
+      ],
+      "title": "InBookDepthMetric",
+      "type": "object"
+    },
+    "LowReachCardEntry": {
+      "description": "A trainable card with ultra-low reach and zero personal games.",
+      "properties": {
+        "ply": {
+          "title": "Ply",
+          "type": "integer"
+        },
+        "move_san": {
+          "title": "Move San",
+          "type": "string"
+        },
+        "position_key": {
+          "title": "Position Key",
+          "type": "string"
+        },
+        "priority": {
+          "title": "Priority",
+          "type": "number"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ply",
+        "move_san",
+        "position_key",
+        "priority",
+        "source"
+      ],
+      "title": "LowReachCardEntry",
+      "type": "object"
+    }
+  },
+  "description": "Structured comparison of a stored repertoire against real imported games.\n\nKeeps model metrics (InBook_model) strictly separate from empirical metrics\n(InBook_history). Contains aggregate statistics only — no usernames or raw\ngame records.",
+  "properties": {
+    "schema_version": {
+      "const": "1.6.0",
+      "type": "string"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    },
+    "repertoire_name": {
+      "title": "Repertoire Name",
+      "type": "string"
+    },
+    "player_color": {
+      "title": "Player Color",
+      "type": "string"
+    },
+    "trainable_positions": {
+      "title": "Trainable Positions",
+      "type": "integer"
+    },
+    "total_positions": {
+      "title": "Total Positions",
+      "type": "integer"
+    },
+    "covered_replies": {
+      "title": "Covered Replies",
+      "type": "integer"
+    },
+    "incomplete_branches": {
+      "title": "Incomplete Branches",
+      "type": "integer"
+    },
+    "time_class_filter": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Time Class Filter"
+    },
+    "games_scanned": {
+      "default": 0,
+      "title": "Games Scanned",
+      "type": "integer"
+    },
+    "games_reaching_root": {
+      "default": 0,
+      "title": "Games Reaching Root",
+      "type": "integer"
+    },
+    "exits_opponent_uncovered": {
+      "default": 0,
+      "title": "Exits Opponent Uncovered",
+      "type": "integer"
+    },
+    "exits_player_deviated": {
+      "default": 0,
+      "title": "Exits Player Deviated",
+      "type": "integer"
+    },
+    "stayed_in_book": {
+      "default": 0,
+      "title": "Stayed In Book",
+      "type": "integer"
+    },
+    "depths": {
+      "items": {
+        "$ref": "#/$defs/InBookDepthMetric"
+      },
+      "title": "Depths",
+      "type": "array"
+    },
+    "top_uncovered_exits": {
+      "items": {
+        "$ref": "#/$defs/AuditExitEntry"
+      },
+      "title": "Top Uncovered Exits",
+      "type": "array"
+    },
+    "top_player_deviations": {
+      "items": {
+        "$ref": "#/$defs/AuditDeviationEntry"
+      },
+      "title": "Top Player Deviations",
+      "type": "array"
+    },
+    "low_reach_cards": {
+      "items": {
+        "$ref": "#/$defs/LowReachCardEntry"
+      },
+      "title": "Low Reach Cards",
+      "type": "array"
+    },
+    "high_reach_zero_coverage_leaves": {
+      "default": 0,
+      "title": "High Reach Zero Coverage Leaves",
+      "type": "integer"
+    },
+    "notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Notes",
+      "type": "array"
+    }
+  },
+  "required": [
+    "generated_at",
+    "repertoire_name",
+    "player_color",
+    "trainable_positions",
+    "total_positions",
+    "covered_replies",
+    "incomplete_branches"
+  ],
+  "title": "RepertoireAuditReport",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

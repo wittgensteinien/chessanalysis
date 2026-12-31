@@ -106,6 +106,12 @@ class OpponentConfig(BaseModel):
 
     weight_maia: float = 0.4
     weight_history: float = 0.6
+    # Bayesian shrinkage strength for personal history weight when Maia is also
+    # present: effective_w_hist = weight_history * n / (n + prior_strength).
+    # Prevents 1-game samples from dominating the probability blend. 0 disables.
+    history_prior_strength: float = 10.0
+    # Geometric rank-decay factor in (0, 1] for Maia candidate ordering.
+    maia_rank_decay: float = 0.65
     history_scan_games: int = 200  # most recent games scanned for positions
     history_ply_limit: int = 20  # opening phase depth scanned per game
 
@@ -134,10 +140,19 @@ class RepertoireConfig(BaseModel):
     # Engine tiers: expansion is cheaper, final mainline gets deep validation.
     expansion_tier: str = "standard"
     validation_tier: str = "deep"
-    validate_mainline_deep: bool = True  # deep re-check of mainline White moves
-    # Black reply coverage at each node.
+    validate_mainline_deep: bool = True  # deep re-check of mainline player moves
+    validate_theory_deep: bool = False  # opt-in deep re-check of non-mainline theory moves
+    # Opponent reply coverage at each node.
+    # Reach-first mode covers replies whose cumulative reach (summing
+    # transpositions) meets min_reach_probability, without cutting early at a
+    # local min_opponent_coverage cap. Empirical floors guarantee coverage of
+    # replies actually faced in personal games.
+    reach_first: bool = True
     max_replies_per_node: int = 4
     min_reply_probability: float = 0.02
+    min_history_count_to_cover: int = 3  # always cover replies faced >= N times (0 = off)
+    # Always cover replies faced >= N times with personal score < 50% (0 = off).
+    min_loss_history_count: int = 2
     # Winning threshold: when the evaluation from the player's perspective
     # reaches this centipawn value, the branch is considered won and expansion
     # stops (avoids "engine punishment" lines where Maia replies become

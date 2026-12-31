@@ -35,3 +35,4 @@ shape changes:
 | `opponent-reply-report.schema.json` | `chesscoach opponent --json` |
 | `repertoire-report.schema.json` | `chesscoach repertoire generate --json` / `show --json` |
 | `repertoire-validation-report.schema.json` | `chesscoach repertoire validate --json` |
+| `repertoire-audit-report.schema.json` | `chesscoach repertoire audit --json` |

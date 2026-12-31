@@ -94,18 +94,47 @@ def historical_replies(
     return counts
 
 
-def maia_rank_scores(candidates: list[MaiaCandidate]) -> dict[str, float]:
-    """Rank-decay heuristic over Maia candidates (sums to 1 over candidates).
+def effective_history_weight(
+    weight_history: float,
+    hist_total: int,
+    prior_strength: float,
+    *,
+    has_other_source: bool = True,
+) -> float:
+    """Bayesian-shrunk history weight so tiny samples cannot dominate the blend.
+
+    When another source (Maia) is available and ``prior_strength > 0``, the
+    weight scales smoothly as ``weight_history * n / (n + prior_strength)``:
+    n=1 gets a small share instead of jumping straight to 60%, while large
+    samples converge to ``weight_history``.
+    """
+    if hist_total <= 0 or weight_history <= 0.0:
+        return 0.0
+    if not has_other_source or prior_strength <= 0.0:
+        return weight_history
+    return weight_history * (hist_total / (hist_total + prior_strength))
+
+
+def maia_rank_scores(
+    candidates: list[MaiaCandidate],
+    *,
+    decay: float = 0.65,
+) -> dict[str, float]:
+    """Geometric rank-decay heuristic over Maia candidates (sums to 1).
 
     Absolute policy probabilities are not exposed by the maia3 UCI interface
     in this release; the candidate ORDER reflects policy probability, so a
-    linear rank decay is used and documented as a heuristic.
+    geometric rank decay ``decay ** (rank - 1)`` is used and documented as a
+    heuristic.
     """
-    n = len(candidates)
-    if n == 0:
+    if not candidates:
         return {}
-    total = n * (n + 1) / 2
-    return {c.move_uci: (n - c.rank + 1) / total for c in candidates}
+    factor = decay if 0.0 < decay <= 1.0 else 0.65
+    raw = {c.move_uci: factor ** max(0, c.rank - 1) for c in candidates}
+    total = sum(raw.values())
+    if total <= 0.0:
+        return {}
+    return {uci: weight / total for uci, weight in raw.items()}
 
 
 def estimate_replies(
@@ -174,9 +203,17 @@ def estimate_replies(
             }
 
         # -- Heuristic blend ------------------------------------------------------
+        history_total = sum(e["count"] for e in history.values())
+        w_maia = config.opponent.weight_maia if "maia3" in sources else 0.0
+        w_hist = effective_history_weight(
+            config.opponent.weight_history,
+            history_total,
+            config.opponent.history_prior_strength,
+            has_other_source=w_maia > 0.0,
+        )
         weights = {
-            "maia3": config.opponent.weight_maia,
-            "personal_history": config.opponent.weight_history,
+            "maia3": w_maia,
+            "personal_history": w_hist,
         }
         active = {name: w for name, w in weights.items() if name in sources and w > 0}
         total_weight = sum(active.values())
@@ -186,15 +223,15 @@ def estimate_replies(
             else {}
         )
 
-        maia_scores = maia_rank_scores(maia_candidates)
-        history_total = sum(e["count"] for e in history.values()) or 1
+        maia_scores = maia_rank_scores(maia_candidates, decay=config.opponent.maia_rank_decay)
+        history_denom = history_total or 1
 
         for reply in replies.values():
             score = 0.0
             if "maia3" in active and reply.maia is not None:
                 score += active["maia3"] * maia_scores.get(reply.uci, 0.0)
             if "personal_history" in active and reply.history_count:
-                score += active["personal_history"] * (reply.history_count / history_total)
+                score += active["personal_history"] * (reply.history_count / history_denom)
             if total_weight > 0:
                 reply.encounter_probability = round(score / total_weight, 4)
 

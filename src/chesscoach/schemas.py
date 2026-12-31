@@ -459,3 +459,85 @@ class RepertoireValidationReport(BaseModel):
     eval_ok: bool = True
     min_coverage: float | None = None
     issues: list[ValidationIssue] = Field(default_factory=list)
+
+
+class InBookDepthMetric(BaseModel):
+    """Probability / empirical rate of staying in the repertoire at ply N."""
+
+    plies: int
+    inbook_model: float
+    history_global_count: int = 0
+    history_global_rate: float | None = None
+    history_conditional_count: int = 0
+    history_conditional_total: int = 0
+    history_conditional_rate: float | None = None
+
+
+class AuditExitEntry(BaseModel):
+    """An uncovered opponent reply observed in real games."""
+
+    ply: int
+    context_san: str
+    move_san: str
+    position_key: str
+    games: int
+    wins: int
+    draws: int
+    losses: int
+    score_rate: float
+    in_uncovered_replies: bool = False
+
+
+class AuditDeviationEntry(BaseModel):
+    """A position where the player deviated from their own repertoire."""
+
+    ply: int
+    context_san: str
+    played_san: str
+    recommended_san: str
+    position_key: str
+    games: int
+    wins: int
+    draws: int
+    losses: int
+    score_rate: float
+
+
+class LowReachCardEntry(BaseModel):
+    """A trainable card with ultra-low reach and zero personal games."""
+
+    ply: int
+    move_san: str
+    position_key: str
+    priority: float
+    source: str
+
+
+class RepertoireAuditReport(BaseModel):
+    """Structured comparison of a stored repertoire against real imported games.
+
+    Keeps model metrics (InBook_model) strictly separate from empirical metrics
+    (InBook_history). Contains aggregate statistics only — no usernames or raw
+    game records.
+    """
+
+    schema_version: str = SCHEMA_VERSION
+    generated_at: str
+    repertoire_name: str
+    player_color: str
+    trainable_positions: int
+    total_positions: int
+    covered_replies: int
+    incomplete_branches: int
+    time_class_filter: str | None = None
+    games_scanned: int = 0
+    games_reaching_root: int = 0
+    exits_opponent_uncovered: int = 0
+    exits_player_deviated: int = 0
+    stayed_in_book: int = 0
+    depths: list[InBookDepthMetric] = Field(default_factory=list)
+    top_uncovered_exits: list[AuditExitEntry] = Field(default_factory=list)
+    top_player_deviations: list[AuditDeviationEntry] = Field(default_factory=list)
+    low_reach_cards: list[LowReachCardEntry] = Field(default_factory=list)
+    high_reach_zero_coverage_leaves: int = 0
+    notes: list[str] = Field(default_factory=list)

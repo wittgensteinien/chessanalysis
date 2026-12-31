@@ -64,7 +64,7 @@ from ..config import AppConfig, RepertoireConfig
 from ..db import session
 from ..engine.stockfish import StockfishEngine, tier_params
 from ..maia.client import MaiaEngine, MaiaUnavailableError
-from ..opponent import maia_rank_scores, position_key
+from ..opponent import effective_history_weight, maia_rank_scores, position_key
 from ..schemas import (
     DeepValidationEntry,
     RepertoireMove,
@@ -80,7 +80,7 @@ from .scoring import (
     score_to_cp,
     score_white_move,
 )
-from .theory import load_theory
+from .theory import TheoryIndex, load_theory
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -103,6 +103,34 @@ MAIA_PATTERN_AUDIT_THRESHOLD = 3
 # expansion time (expand_own), counting only positions actually expanded
 # with a recommended move.
 GRAPH_SIZE_MULTIPLIER = 5
+
+_PIECE_VALUES_CP: dict[chess.PieceType, int] = {
+    chess.PAWN: 100,
+    chess.KNIGHT: 300,
+    chess.BISHOP: 300,
+    chess.ROOK: 500,
+    chess.QUEEN: 900,
+}
+
+
+def _material_balance_cp(board: chess.Board, *, player_white: bool) -> int:
+    """Standard material balance in centipawns from the repertoire owner's POV."""
+    diff = 0
+    for piece_type, value in _PIECE_VALUES_CP.items():
+        diff += value * (
+            len(board.pieces(piece_type, chess.WHITE)) - len(board.pieces(piece_type, chess.BLACK))
+        )
+    return diff if player_white else -diff
+
+
+def _is_tactically_settled(board: chess.Board, *, player_white: bool) -> bool:
+    """True when a winning position has already converted material cleanly.
+
+    Prevents stopping a branch right after a sacrifice (e.g. Bxh7+) or a
+    piece-trapping move (e.g. b4 trapping a bishop) before the player learns
+    to handle the opponent's forcing checks/desperados.
+    """
+    return not board.is_check() and _material_balance_cp(board, player_white=player_white) >= 200
 
 
 def _resolve_preference(board: chess.Board, raw: str) -> str | None:
@@ -179,7 +207,7 @@ class _Generator:
         notes: list[str],
         log: Callable[[str], None],
         prefs: dict[str, str] | None = None,
-        theory: dict[str, str] | None = None,
+        theory: TheoryIndex | None = None,
     ) -> None:
         self.config = config
         self.rep: RepertoireConfig = config.repertoire
@@ -193,7 +221,7 @@ class _Generator:
         self.notes = notes
         self.log = log
         self.prefs = prefs or {}
-        self.theory = theory or {}
+        self.theory: TheoryIndex = theory if theory is not None else TheoryIndex()
         self.weights = ScoringWeights(
             eval=self.rep.weight_eval,
             history=self.rep.weight_history,
@@ -205,6 +233,14 @@ class _Generator:
         self.nodes: dict[str, RepertoireNode] = {}
         self.boards: dict[str, chess.Board] = {}
         self.frontier: list[tuple[float, int, str]] = []
+        # Separate priority queue for required branches (multi-variation theory
+        # must-cover replies and empirical-floor replies) so Phase 2 expands
+        # them ahead of speculative branches and never drops them below tau.
+        self.forced_frontier: list[tuple[float, int, str]] = []
+        self._forced_keys: set[str] = set()
+        # Cumulative reach accounting across transpositions:
+        # child_key -> {(parent_key, move_uci): edge_reach}.
+        self._incoming_reach: dict[str, dict[tuple[str, str], float]] = {}
         # Trainable positions: unique player-to-move position keys that were
         # actually EXPANDED (main_move set). Only these count against the
         # learning budget — merely adding a position to the graph is free.
@@ -224,22 +260,40 @@ class _Generator:
         """A position is trainable when the repertoire owner is to move."""
         return board.turn == self.player
 
-    def add_node(self, board: chess.Board, ply: int, priority: float) -> str | None:
+    def add_node(
+        self,
+        board: chess.Board,
+        ply: int,
+        edge_reach: float,
+        *,
+        parent_edge: tuple[str, str] = ("__root__", ""),
+        forced: bool = False,
+    ) -> str | None:
         """Add a position; returns its key, or None when the graph is full.
 
-        Transpositions merge into the existing node (highest priority wins).
-        The learning budget is NOT consumed here — it is consumed at expansion
-        time in ``expand_own``. This allows the graph to contain covered
-        replies whose children may or may not be expanded depending on budget
-        priority. A separate graph-size cap prevents unbounded growth.
+        Transpositions merge into the existing node and accumulate reach
+        across distinct parent edges (capped at 1.0). The learning budget is
+        NOT consumed here — it is consumed at expansion time in ``expand_own``.
         """
         key = position_key(board)
+        incoming = self._incoming_reach.setdefault(key, {})
+        prev_edge = incoming.get(parent_edge, 0.0)
+        if edge_reach > prev_edge:
+            incoming[parent_edge] = edge_reach
+        cumulative_reach = min(1.0, sum(incoming.values()))
+
+        if forced:
+            self._forced_keys.add(key)
+
         existing = self.nodes.get(key)
         if existing is not None:
-            if priority > existing.priority:
-                existing.priority = round(priority, 4)
-                if not existing.expanded:
-                    heapq.heappush(self.frontier, (-priority, next(self._seq), key))
+            updated = False
+            if cumulative_reach > existing.priority:
+                existing.priority = round(cumulative_reach, 4)
+                updated = True
+            if not existing.expanded and (updated or forced):
+                target_heap = self.forced_frontier if key in self._forced_keys else self.frontier
+                heapq.heappush(target_heap, (-cumulative_reach, next(self._seq), key))
             return key
         # Graph-size safety cap (not the learning budget): prevents unbounded
         # memory growth from adding all covered replies at every node.
@@ -250,11 +304,12 @@ class _Generator:
             fen=board.fen(),
             ply=ply,
             side_to_move="white" if board.turn == chess.WHITE else "black",
-            priority=round(priority, 4),
+            priority=round(cumulative_reach, 4),
         )
         # Keep the move stack: Maia-3 conditions on history.
         self.boards[key] = board.copy(stack=True)
-        heapq.heappush(self.frontier, (-priority, next(self._seq), key))
+        target_heap = self.forced_frontier if key in self._forced_keys else self.frontier
+        heapq.heappush(target_heap, (-cumulative_reach, next(self._seq), key))
         return key
 
     def run(self, root_board: chess.Board) -> str:
@@ -280,7 +335,7 @@ class _Generator:
         # (position not in the index), the main line STOPS — it never silently
         # falls back to Maia. Without theory, Phase 1 follows main moves and
         # highest-probability replies as before.
-        theory_active = root_key in self.theory
+        theory_active = self.theory.has_root(root_key)
         key: str | None = root_key
         visited: set[str] = set()
         while key is not None and key not in visited:
@@ -295,7 +350,11 @@ class _Generator:
             if len(self.trainable) >= self.budget:
                 break
 
-            theory_uci = self.theory.get(node.position_key)
+            theory_uci = (
+                self.theory.player_move(node.position_key)
+                if board.turn == self.player
+                else self.theory.main_reply(node.position_key)
+            )
 
             # Theory exhausted on the main line — stop here and leave the
             # boundary as a leaf. Expanding it here would create a non-theory
@@ -353,31 +412,35 @@ class _Generator:
                     child_key = candidate
             key = child_key
 
-        # -- Phase 2: best-first expansion of side branches ---------------------
-        # Stop criteria (from lazy expansion analysis):
-        # - Budget exhausted (len(self.trainable) >= self.budget)
-        # - Reach probability below min_reach_probability (anecdotal variations)
-        # - Max duration exceeded (safety valve)
+        # -- Phase 2: forced branches first, then best-first by reach -----------
+        # Forced frontier holds multi-variation theory must-cover branches and
+        # empirical-floor branches; they are expanded first without being cut
+        # by min_reach_probability. Remaining frontier nodes expand best-first
+        # until budget, min_reach_probability, or max_duration is hit.
         phase2_start = time.monotonic()
         min_prob = self.rep.min_reach_probability
         max_duration = self.rep.max_phase2_duration_seconds
-        while self.frontier and len(self.trainable) < self.budget:
-            neg_priority, _, key = heapq.heappop(self.frontier)
-            priority = -neg_priority
-            # Stop when reach probability is too low — anecdotal variations
-            # not worth learning budget or compute time.
-            if priority < min_prob:
-                self.notes.append(
-                    f"Phase 2 stopped: priority {priority:.4f} < min_reach_probability {min_prob}"
-                )
-                break
-            # Stop when max duration is exceeded.
+        while (self.forced_frontier or self.frontier) and len(self.trainable) < self.budget:
             if max_duration > 0:
                 elapsed = time.monotonic() - phase2_start
                 if elapsed > max_duration:
                     self.notes.append(
                         f"Phase 2 stopped: duration {elapsed:.0f}s > "
                         f"max_phase2_duration_seconds {max_duration}s"
+                    )
+                    break
+            if self.forced_frontier:
+                neg_priority, _, key = heapq.heappop(self.forced_frontier)
+                priority = -neg_priority
+                from_forced = True
+            else:
+                neg_priority, _, key = heapq.heappop(self.frontier)
+                priority = -neg_priority
+                from_forced = False
+                if priority < min_prob:
+                    self.notes.append(
+                        f"Phase 2 stopped: priority {priority:.4f} < "
+                        f"min_reach_probability {min_prob}"
                     )
                     break
             node = self.nodes[key]
@@ -394,7 +457,8 @@ class _Generator:
             node.expanded = True
             self.log(
                 f"  [{len(self.trainable)}/{self.budget}] ply={node.ply} "
-                f"{node.side_to_move} priority={node.priority:.3f} expanded"
+                f"{node.side_to_move} priority={node.priority:.3f} "
+                f"{'forced ' if from_forced else ''}expanded"
             )
         self._prune_incomplete_branches()
         self._audit_maia_patterns()
@@ -642,7 +706,7 @@ class _Generator:
         # Theoretical move from source PGN — highest-priority override.
         # Theory defines what the repertoire owner wants to learn; it overrides
         # both scoring and prefs. Recorded in notes and source — never silent.
-        theory_uci = self.theory.get(node.position_key)
+        theory_uci = self.theory.player_move(node.position_key)
         if theory_uci is not None:
             move = chess.Move.from_uci(theory_uci)
             if move in board.legal_moves:
@@ -683,7 +747,14 @@ class _Generator:
         # Only the main move is expanded; alternatives are information only.
         child = board.copy(stack=True)
         child.push(chess.Move.from_uci(main.uci))
-        child_key = self.add_node(child, node.ply + 1, priority)
+        child_has_theory = bool(self.theory.required_replies(position_key(child)))
+        child_key = self.add_node(
+            child,
+            node.ply + 1,
+            priority,
+            parent_edge=(node.position_key, main.uci),
+            forced=child_has_theory,
+        )
         if child_key is None:
             node.budget_limited = True
             self.notes.append(
@@ -693,25 +764,31 @@ class _Generator:
         if child_key not in node.children:
             node.children.append(child_key)
 
-        # Winning threshold: if the position after the main move is already
-        # winning from the player's perspective, stop expanding this branch.
-        # This avoids "engine punishment" lines where opponent replies become
-        # unrealistic and evaluations skyrocket. The main move and its child
-        # remain linked as an explicit leaf for validation and PGN export.
-        # Theory moves are exempt: the source PGN defines what to learn,
-        # regardless of engine evaluation.
-        if main.source != "theory":
+        # Winning threshold with tactical conversion guard: only stop early
+        # when the winning position has already converted material cleanly
+        # (not mid-sacrifice or mid-tactic where opponent desperados/checks
+        # must still be learned). Synthetic low thresholds (< 150 cp) keep
+        # immediate stopping behavior. Theory moves with downstream theory
+        # replies are never cut short.
+        if main.source != "theory" and not child_has_theory:
             mover_cp = score_to_cp(main.score_model())
             if mover_cp is not None and not self.player_white:
                 mover_cp = -mover_cp
             if mover_cp is not None and mover_cp >= rep.winning_threshold_cp:
+                if rep.winning_threshold_cp < 150 or _is_tactically_settled(
+                    child, player_white=self.player_white
+                ):
+                    self.notes.append(
+                        f"ply {node.ply}: winning position after {main.san} "
+                        f"({mover_cp:+.0f}cp >= {rep.winning_threshold_cp}cp) — "
+                        "branch stopped (winning threshold reached)"
+                    )
+                    self.nodes[child_key].expanded = True
+                    return
                 self.notes.append(
-                    f"ply {node.ply}: winning position after {main.san} "
-                    f"({mover_cp:+.0f}cp >= {rep.winning_threshold_cp}cp) — "
-                    "branch stopped (winning threshold reached)"
+                    f"ply {node.ply}: winning eval after {main.san} ({mover_cp:+.0f}cp) "
+                    "but material/check not settled — continuing for tactical conversion"
                 )
-                self.nodes[child_key].expanded = True
-                return
 
     # -- Opponent nodes: cover likely replies ------------------------------------
 
@@ -727,7 +804,10 @@ class _Generator:
         if self.maia_available:
             try:
                 prediction = self.maia.predict(board)
-                maia_scores = maia_rank_scores(prediction.candidates)
+                maia_scores = maia_rank_scores(
+                    prediction.candidates,
+                    decay=self.config.opponent.maia_rank_decay,
+                )
                 maia_sans = {c.move_uci: c.move_san for c in prediction.candidates}
             except MaiaUnavailableError as exc:
                 self.maia_available = False
@@ -737,9 +817,15 @@ class _Generator:
         opp_here = self.hmap.opp_at(node.position_key)
         hist_total = sum(s.count for s in opp_here.values())
 
-        # Transparent blend (same heuristic as `chesscoach opponent`).
+        # Transparent blend with Bayesian shrinkage on history weight so tiny
+        # samples (e.g. 1 game) cannot dominate Maia.
         w_maia = self.config.opponent.weight_maia if maia_scores else 0.0
-        w_hist = self.config.opponent.weight_history if hist_total else 0.0
+        w_hist = effective_history_weight(
+            self.config.opponent.weight_history,
+            hist_total,
+            self.config.opponent.history_prior_strength,
+            has_other_source=w_maia > 0.0,
+        )
         total_w = w_maia + w_hist
         if total_w <= 0:
             self.notes.append(f"no reply source at ply {node.ply}; node left as leaf")
@@ -775,39 +861,38 @@ class _Generator:
             return
         probs = {uci: p / total_p for uci, p in probs.items()}
 
-        # Theoretical opponent reply from source PGN — always covered and
-        # always the main reply, EVEN when Maia assigns it very low
-        # probability. Theory overrides prediction on the main line.
-        theory_uci = self.theory.get(node.position_key)
-        theory_reply: str | None = None
-        if theory_uci is not None:
+        # Theoretical opponent replies from source PGN (mainline + must-cover
+        # variations): always covered regardless of probability or slot limit.
+        theory_main = self.theory.main_reply(node.position_key)
+        theory_required = self.theory.required_replies(node.position_key)
+        theory_replies: list[str] = []
+        for t_uci in theory_required:
             try:
-                theory_move = chess.Move.from_uci(theory_uci)
+                theory_move = chess.Move.from_uci(t_uci)
             except ValueError:
                 theory_move = None
             if theory_move is not None and theory_move in board.legal_moves:
-                theory_reply = theory_uci
-                theory_blend_probability = probs.get(theory_uci, 0.0)
-                if theory_uci not in probs:
-                    probs[theory_uci] = 0.0
+                theory_replies.append(t_uci)
+                pre_p = probs.get(t_uci, 0.0)
+                if t_uci not in probs:
+                    probs[t_uci] = 0.0
                     try:
-                        sans[theory_uci] = board.san(theory_move)
+                        sans[t_uci] = board.san(theory_move)
                     except ValueError:
-                        sans[theory_uci] = theory_uci
-                    sources[theory_uci] = "theory"
-                else:
-                    sources[theory_uci] = "theory+" + sources.get(theory_uci, "")
-                # Re-normalize after injection.
-                total_p = sum(probs.values())
-                if total_p > 0:
-                    probs = {uci: p / total_p for uci, p in probs.items()}
+                        sans[t_uci] = t_uci
+                    sources[t_uci] = "theory"
+                elif not sources[t_uci].startswith("theory"):
+                    sources[t_uci] = "theory+" + sources[t_uci]
                 self.notes.append(
-                    f"ply {node.ply}: theory reply {sans[theory_uci]} forced "
-                    "(pre-override blend probability was "
-                    f"{theory_blend_probability:.4f})"
+                    f"ply {node.ply}: theory reply {sans[t_uci]} forced "
+                    f"(pre-override blend probability was {pre_p:.4f})"
                 )
             else:
-                self.notes.append(f"ply {node.ply}: theory reply {theory_uci} is illegal — ignored")
+                self.notes.append(f"ply {node.ply}: theory reply {t_uci} is illegal — ignored")
+        if theory_replies:
+            total_p = sum(probs.values())
+            if total_p > 0:
+                probs = {uci: p / total_p for uci, p in probs.items()}
 
         # Maia pattern audit: record the normalized probability pattern (sorted
         # descending, rounded) to detect heuristic artifacts across positions.
@@ -815,7 +900,36 @@ class _Generator:
         self._maia_patterns[pattern] = self._maia_patterns.get(pattern, 0) + 1
 
         ordered = sorted(probs, key=lambda u: (-probs[u], u))
-        significant = [u for u in ordered if probs[u] >= rep.min_reply_probability]
+        theory_set = set(theory_replies)
+
+        # Empirical floor: replies actually faced repeatedly in personal games
+        # (or repeatedly with a <50% score) are always covered so real blind
+        # spots cannot be dropped by local coverage caps or heuristic noise.
+        empirical_forced: set[str] = set()
+        for uci, stats in opp_here.items():
+            if uci in theory_set:
+                continue
+            count_hit = (
+                rep.min_history_count_to_cover > 0 and stats.count >= rep.min_history_count_to_cover
+            )
+            player_score = (stats.loss + 0.5 * stats.draw) / stats.count if stats.count else 0.5
+            loss_hit = (
+                rep.min_loss_history_count > 0
+                and stats.count >= rep.min_loss_history_count
+                and player_score < 0.5
+            )
+            if count_hit or loss_hit:
+                empirical_forced.add(uci)
+                self.notes.append(
+                    f"ply {node.ply}: empirical floor — reply {sans.get(uci, uci)} forced "
+                    f"(hist={stats.count}, player_score={player_score:.2f})"
+                )
+
+        significant = [
+            u
+            for u in ordered
+            if probs[u] >= rep.min_reply_probability or u in theory_set or u in empirical_forced
+        ]
         dropped = len(ordered) - len(significant)
         if dropped:
             self.notes.append(
@@ -823,23 +937,46 @@ class _Generator:
                 f"min_reply_probability={rep.min_reply_probability} ignored"
             )
 
-        # Cover the highest-probability replies until the coverage target or
-        # the slot limit is reached. The theoretical reply (when present) is
-        # always selected first, regardless of its probability.
         selected: list[str] = []
-        cumulative = 0.0
-        if theory_reply is not None:
-            selected.append(theory_reply)
-            cumulative = probs.get(theory_reply, 0.0)
+        selected_set: set[str] = set()
+
+        def _add_selected(uci: str) -> None:
+            if uci not in selected_set:
+                selected.append(uci)
+                selected_set.add(uci)
+
+        # 1. Theory replies (mainline + must-cover variations) first.
+        for uci in theory_replies:
+            _add_selected(uci)
+        # 2. Empirical-floor replies (sorted by descending probability).
         for uci in significant:
-            if uci == theory_reply:
-                continue
-            if len(selected) >= rep.max_replies_per_node:
-                break
-            if selected and cumulative >= rep.min_opponent_coverage:
-                break
-            selected.append(uci)
-            cumulative += probs[uci]
+            if uci in empirical_forced:
+                _add_selected(uci)
+
+        # 3. Remaining replies: reach-first (cumulative reach >= tau without
+        #    early min_opponent_coverage cutoff) or legacy local coverage mode.
+        if rep.reach_first:
+            non_forced_added = 0
+            for uci in significant:
+                if uci in selected_set:
+                    continue
+                if non_forced_added >= rep.max_replies_per_node:
+                    break
+                if priority * probs[uci] < rep.min_reach_probability:
+                    continue
+                _add_selected(uci)
+                non_forced_added += 1
+        else:
+            cumulative = sum(probs.get(u, 0.0) for u in selected)
+            for uci in significant:
+                if uci in selected_set:
+                    continue
+                if len(selected) >= rep.max_replies_per_node:
+                    break
+                if selected and cumulative >= rep.min_opponent_coverage:
+                    break
+                _add_selected(uci)
+                cumulative += probs[uci]
 
         # Expand covered replies as children (budget permitting); replies that
         # cannot be expanded are recorded as uncovered. Reply children are
@@ -855,7 +992,14 @@ class _Generator:
                 continue
             child = board.copy(stack=True)
             child.push(move)
-            child_key = self.add_node(child, node.ply + 1, priority * probs[uci])
+            is_forced_child = uci in theory_set or uci in empirical_forced
+            child_key = self.add_node(
+                child,
+                node.ply + 1,
+                priority * probs[uci],
+                parent_edge=(node.position_key, uci),
+                forced=is_forced_child,
+            )
             if child_key is None:
                 node.budget_limited = True
                 self.notes.append(f"budget reached before reply {sans[uci]} at ply {node.ply}")
@@ -879,11 +1023,11 @@ class _Generator:
         covered_set = set(covered)
         node.uncovered_replies = [reply_move(u) for u in significant if u not in covered_set]
 
-        # Main reply: the theoretical reply when present, otherwise the
+        # Main reply: the primary theoretical reply when present, otherwise the
         # highest-probability covered reply. Phase 1 and _main_line follow
         # this — never a silent Maia fallback when theory exists.
-        if theory_reply is not None and theory_reply in covered_set:
-            node.main_reply_uci = theory_reply
+        if theory_main is not None and theory_main in covered_set:
+            node.main_reply_uci = theory_main
         elif covered:
             node.main_reply_uci = max(covered, key=lambda u: (probs.get(u, 0.0), u))
 
@@ -962,6 +1106,9 @@ def generate_repertoire(
     max_replies_per_node: int | None = None,
     min_reach_probability: float | None = None,
     max_phase2_duration_seconds: int | None = None,
+    reach_first: bool | None = None,
+    min_history_count_to_cover: int | None = None,
+    history_prior_strength: float | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> RepertoireReport:
     """Generate and store an optimized repertoire tree. Returns the report.
@@ -970,9 +1117,10 @@ def generate_repertoire(
     White repertoire, Black for a Black repertoire). History filter overrides
     (``history_*``) default to the ``[repertoire]`` config values; pass
     ``""``/``"any"`` for ``history_time_class`` to disable the time filter.
-    ``max_replies_per_node`` / ``min_reach_probability`` /
-    ``max_phase2_duration_seconds`` override the shared config for this run
-    only (per-repertoire tuning without editing config.local.toml).
+    Per-run overrides (``max_replies_per_node``, ``min_reach_probability``,
+    ``max_phase2_duration_seconds``, ``reach_first``,
+    ``min_history_count_to_cover``, ``history_prior_strength``) apply to this
+    run only without editing ``config.local.toml``.
     """
     rep = config.repertoire
     updates: dict[str, object] = {}
@@ -988,9 +1136,20 @@ def generate_repertoire(
         if max_phase2_duration_seconds < 0:
             raise ValueError("max_phase2_duration_seconds must be >= 0")
         updates["max_phase2_duration_seconds"] = max_phase2_duration_seconds
+    if reach_first is not None:
+        updates["reach_first"] = reach_first
+    if min_history_count_to_cover is not None:
+        if min_history_count_to_cover < 0:
+            raise ValueError("min_history_count_to_cover must be >= 0")
+        updates["min_history_count_to_cover"] = min_history_count_to_cover
     if updates:
         rep = rep.model_copy(update=updates)
         config = config.model_copy(update={"repertoire": rep})
+    if history_prior_strength is not None:
+        if history_prior_strength < 0.0:
+            raise ValueError("history_prior_strength must be >= 0")
+        opp = config.opponent.model_copy(update={"history_prior_strength": history_prior_strength})
+        config = config.model_copy(update={"opponent": opp})
     root_fen = root_fen or rep.root_fen
     if not root_fen:
         raise ValueError(
@@ -1047,7 +1206,10 @@ def generate_repertoire(
         engine_id = ""
         with StockfishEngine(config.engine, conn) as sf, MaiaEngine(maia_cfg, conn) as maia:
             engine_id = sf.engine_id
-            theory = load_theory(db_path.parent / "repertoires" / f"{name}.source.pgn")
+            theory = load_theory(
+                db_path.parent / "repertoires" / f"{name}.source.pgn",
+                player=player,
+            )
             if theory:
                 log(f"theory: {len(theory)} positions indexed from {name}.source.pgn")
                 notes.append(f"Theory source: {len(theory)} positions from {name}.source.pgn")
@@ -1068,13 +1230,30 @@ def generate_repertoire(
             root_key = generator.run(root_board)
             nodes = generator.nodes
 
-            # Main line + deep validation of mainline player decisions.
+            # Main line + deep validation of mainline (and optional theory) player decisions.
             main_line_san, player_nodes = _main_line(nodes, root_board, root_key, player)
+            validation_targets: list[tuple[str, chess.Board, RepertoireNode]] = list(player_nodes)
+            if rep.validate_theory_deep and theory:
+                seen_keys = {k for k, _, _ in validation_targets}
+                extra_theory = sorted(
+                    (
+                        n
+                        for n in nodes.values()
+                        if n.side_to_move == player_str
+                        and n.main_move is not None
+                        and n.main_move.source == "theory"
+                        and n.position_key not in seen_keys
+                    ),
+                    key=lambda n: (n.ply, n.position_key),
+                )
+                for n in extra_theory:
+                    board_for_node = generator.boards.get(n.position_key) or chess.Board(n.fen)
+                    validation_targets.append((n.position_key, board_for_node, n))
             deep_entries: list[DeepValidationEntry] = []
-            if rep.validate_mainline_deep and player_nodes:
+            if rep.validate_mainline_deep and validation_targets:
                 deep_depth, deep_multipv = tier_params(config.engine, rep.validation_tier)
-                log(f"deep validation of {len(player_nodes)} mainline {player_str} positions")
-                for key, board, node in player_nodes:
+                log(f"deep validation of {len(validation_targets)} {player_str} positions")
+                for key, board, node in validation_targets:
                     assert node.main_move is not None
                     main_uci = node.main_move.uci
                     deep = sf.analyse(
